@@ -117,6 +117,7 @@ describe('/approve', () => {
     issueCommentEventAssign.comment.body = '/approve'
     const commentContext = new utils.MockContext(issueCommentEventAssign)
 
+    const debug = vi.spyOn(core, 'debug')
     await handleIssueComment(commentContext)
     await observeReq.called()
     // an APPROVE review with inline comments is a different request: GitHub refuses entries without a path
@@ -124,6 +125,8 @@ describe('/approve', () => {
       event: 'APPROVE',
       comments: [],
     })
+    expect(debug).toHaveBeenCalledWith('starting approve job')
+    expect(debug).toHaveBeenCalledWith('creating a review')
   })
 
   it('submits a bot review on a pull request whose base branch has no OWNERS files (legacy path)', async () => {
@@ -269,6 +272,7 @@ describe('/approve', () => {
     const commentContext = new utils.MockContext(issueCommentEventAssign)
 
     const setFailed = vi.spyOn(core, 'setFailed').mockImplementation(() => {})
+    const debug = vi.spyOn(core, 'debug')
     await handleIssueComment(commentContext)
     await observeDismiss.called()
     expect(await observeDismiss.body()).toMatchObject({
@@ -276,6 +280,9 @@ describe('/approve', () => {
     })
     await expect(observeCreate.notCalled()).resolves.toBe('not called')
     expect(setFailed).not.toHaveBeenCalled()
+    // the cancel trace names each review it looked at before it dismisses one
+    expect(debug).toHaveBeenCalledWith('canceling latest review')
+    expect(debug).toHaveBeenCalledWith('checking review: github-actions[bot]')
   })
 
   it('fails /remove-approve for a commenter who is not an approver', async () => {

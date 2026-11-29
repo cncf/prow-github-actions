@@ -58,11 +58,27 @@ describe('/approve error paths', () => {
     )
   })
 
+  it('a payload with neither issue nor comment still fails with the missing-issue-number error, not a TypeError', async () => {
+    const context = commentWithoutIssue('/approve')
+    delete context.payload.comment
+
+    await expect(approve(context)).rejects.toThrow(/github context payload missing issue number/)
+  })
+
   it('wraps a failed review creation', async () => {
     vi.mocked(auth.assertAuthorizedByOwnersOrMembership).mockResolvedValueOnce()
     failing('post', `${pull}/reviews`)
 
     await expect(approve(comment('/approve'))).rejects.toThrow(/could not create review/)
+  })
+
+  it('logs the refusal at error level before replying with it', async () => {
+    vi.mocked(auth.assertAuthorizedByOwnersOrMembership).mockRejectedValueOnce(new Error('not an approver'))
+    server.use(http.post(`${issue}/comments`, utils.mockResponse(201, {})))
+    const error = vi.spyOn(core, 'error').mockImplementation(() => {})
+
+    await expect(approve(comment('/approve'))).rejects.toThrow('not an approver')
+    expect(error).toHaveBeenCalledWith('Cannot approve the pull request: Error: not an approver')
   })
 
   it('still fails with the auth error when the refusal comment cannot be posted', async () => {
