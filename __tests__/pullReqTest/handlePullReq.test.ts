@@ -104,18 +104,34 @@ it('matches job names case-insensitively', async () => {
   expect(setFailed).not.toHaveBeenCalled()
 })
 
+it('logs that the lgtm job runs on synchronize before removing the label', async () => {
+  utils.setupJobsEnv('lgtm')
+  const runContext = new utils.MockContext(prSynchronizeEvent)
+  const { deleteReq } = serveLgtmRemoval()
+  const debug = vi.spyOn(core, 'debug')
+
+  await expect(handlePullReq(runContext)).resolves.toBeUndefined()
+  await expect(deleteReq.called()).resolves.toBe('called')
+  expect(debug).toHaveBeenCalledWith('running pr lgtm new commit job')
+  expect(debug).not.toHaveBeenCalledWith(expect.stringContaining('skipping pr lgtm job'))
+})
+
 it.each(['opened', 'reopened', 'labeled', 'unlabeled', 'ready_for_review', 'edited', 'closed'])(
   'lgtm job does not touch the pr on a %s action',
   async (action) => {
     utils.setupJobsEnv('lgtm')
     const runContext = new utils.MockContext({ ...prOpenedEvent, action })
     const { getReq, deleteReq } = serveLgtmRemoval()
+    const debug = vi.spyOn(core, 'debug')
 
     const setFailed = vi.spyOn(core, 'setFailed').mockImplementation(() => {})
     await expect(handlePullReq(runContext)).resolves.toBeUndefined()
     await expect(deleteReq.notCalled()).resolves.toBe('not called')
     expect(getReq.ref).toBeNull()
     expect(setFailed).not.toHaveBeenCalled()
+    // the skip names the activity type so a run log says why lgtm stayed in place
+    expect(debug).toHaveBeenCalledWith(`skipping pr lgtm job: ${action} pushes no new commits`)
+    expect(debug).not.toHaveBeenCalledWith('running pr lgtm new commit job')
   },
 )
 
