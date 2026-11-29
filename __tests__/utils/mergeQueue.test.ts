@@ -50,7 +50,9 @@ describe('queueState', () => {
       mergeQueueEntry: { state: 'QUEUED', position: 2, enqueuer: { login: 'alice' } },
     } } })
 
-    await expect(queueState(octokit, context, 7)).resolves.toEqual({
+    // toStrictEqual: without a __typename the entry carries no enqueuerType key at all,
+    // which toEqual cannot tell from `enqueuerType: undefined`
+    await expect(queueState(octokit, context, 7)).resolves.toStrictEqual({
       pullRequestId: 'PR_1',
       headOid: 'abc123',
       enabled: true,
