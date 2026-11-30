@@ -321,6 +321,27 @@ describe('evaluateMerge on a branch that requires a merge queue', () => {
     expect(debug.mock.calls.filter(call => String(call[0]).includes('merge_method squash is ignored'))).toHaveLength(1)
   })
 
+  it('the default merge_method with no merge-method input has nothing to ignore: no debug line', async () => {
+    servePull(pull(['lgtm']))
+    serveGraphql()
+    const debug = vi.spyOn(core, 'debug')
+
+    await expect(evaluateMerge(octokit, context, 1, resolveTide({}))).resolves.toMatchObject({ result: 'enqueued' })
+    expect(debug.mock.calls.filter(call => String(call[0]).includes('is ignored on a merge queue branch'))).toHaveLength(0)
+  })
+
+  // tide.merge_method wins over the input, so the resolved method is still merge; the
+  // debug line is owed to the input the queue ignores, not to the resolved method
+  it('a merge-method input under the default merge_method still debugs that the queue\'s method wins', async () => {
+    process.env['INPUT_MERGE-METHOD'] = 'squash'
+    servePull(pull(['lgtm']))
+    serveGraphql()
+    const debug = vi.spyOn(core, 'debug')
+
+    await expect(evaluateMerge(octokit, context, 1, resolveTide({ merge_method: 'merge' }, 'squash'))).resolves.toMatchObject({ result: 'enqueued' })
+    expect(debug.mock.calls.filter(call => String(call[0]).includes('tide.merge_method merge is ignored on a merge queue branch'))).toHaveLength(1)
+  })
+
   it('the gate is checked before the queue: a pr without lgtm makes no GraphQL call', async () => {
     servePull(pull(['kind/bug']))
     const calls = serveGraphql()
