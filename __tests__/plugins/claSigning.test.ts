@@ -209,6 +209,9 @@ describe('signFromComment', () => {
     await expect(signFromComment(signingComment({ pull: false }))).resolves.toBe('ignored')
     await expect(signFromComment(signingComment({ state: 'closed' }))).resolves.toBe('ignored')
     await expect(signFromComment(signingComment({ userType: 'Bot' }))).resolves.toBe('ignored')
+    const noUser = signingComment()
+    noUser.payload.comment = { ...noUser.payload.comment, user: null }
+    await expect(signFromComment(noUser)).resolves.toBe('ignored')
     await expect(signFromComment(new utils.MockContext({ ...issueCommentEvent, comment: undefined }))).resolves.toBe('ignored')
   })
 
