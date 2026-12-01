@@ -45722,7 +45722,8 @@ function parseSignatures(source, text) {
         loaded = load(text);
     }
     catch (e) {
-        throw new Error(`${source}: could not parse the signatures: ${e instanceof Error ? e.message : String(e)}`);
+        // js-yaml throws only Errors (YAMLException)
+        throw new Error(`${source}: could not parse the signatures: ${e.message}`);
     }
     const list = Array.isArray(loaded)
         ? loaded
@@ -45836,7 +45837,7 @@ async function enforceCla(octokit, context, subject) {
         description: (verdict.signed ? 'every commit author has signed the CLA' : describe(verdict)).slice(0, 140),
     });
     if (!verdict.signed) {
-        await createCommentOnce(octokit, context, subject.number, marker(verdict), message(verdict, settings));
+        await createCommentOnce(octokit, context, subject.number, marker(verdict), message(verdict, settings, settings.signatures));
     }
     return verdict;
 }
@@ -45870,12 +45871,12 @@ function marker(verdict) {
     const key = [...verdict.missing.map(login => login.toLowerCase()), ...verdict.unlinked, ...(verdict.truncated ? ['truncated'] : [])].join(',');
     return `<!-- prow-github-actions/cla: ${key} -->`;
 }
-function message(verdict, settings) {
+function message(verdict, settings, source) {
     const cla = settings.document === undefined ? 'Contributor License Agreement (CLA)' : `[Contributor License Agreement (CLA)](${settings.document})`;
     const lines = [`Thanks for your pull request. Before it can be merged, every commit author needs to have signed the ${cla}.`, ''];
     if (verdict.missing.length > 0) {
         lines.push(`- No signature found for: ${verdict.missing.map(login => `@${login}`).join(', ')}`);
-        if (signable(settings)) {
+        if (signable(source)) {
             lines.push('', 'To sign, read the CLA, then each person listed above comments on this pull request with exactly:', '', '```', claSignPhrase, '```', '');
         }
     }
@@ -45892,8 +45893,8 @@ function message(verdict, settings) {
     return lines.join('\n');
 }
 // signatures can be recorded only in a repository file, not at an https url
-function signable(settings) {
-    return settings.signatures !== undefined && !settings.signatures.startsWith('https://');
+function signable(source) {
+    return !source.startsWith('https://');
 }
 /**
  * isSignPhrase compares a comment with the sign phrase: case, runs of
@@ -45925,7 +45926,8 @@ function addSignature(source, text, entry) {
         document = JSON.parse(text);
     }
     catch (e) {
-        throw new Error(`${source}: signing needs a JSON signatures file: ${e instanceof Error ? e.message : String(e)}`);
+        // JSON.parse throws only Errors (SyntaxError)
+        throw new Error(`${source}: signing needs a JSON signatures file: ${e.message}`);
     }
     const list = Array.isArray(document)
         ? document
@@ -45994,7 +45996,8 @@ async function recordSignature(octokit, source, entry, message) {
  * request that is exactly the sign phrase, written by one of the pull
  * request's commit authors, records their signature (login, id, the comment
  * and the pull request) in the signatures file, then re-checks the pull
- * request. Every other comment is `ignored` before any API call; a
+ * request. Every other comment, including one by a bot or by no user, is
+ * `ignored` before any API call; a
  * configuration that cannot be loaded is logged and the comment ignored too,
  * so a conversation comment never fails the run on its account.
  *
@@ -46004,7 +46007,7 @@ async function signFromComment(context = platform_platform().context()) {
     const issue = context.payload.issue;
     const comment = context.payload.comment;
     const body = comment?.body ?? '';
-    if (issue?.pull_request === undefined || issue.state !== 'open' || comment === undefined || comment.user?.type === 'Bot' || !isSignPhrase(body) || !claEnabled()) {
+    if (issue?.pull_request === undefined || issue.state !== 'open' || comment === undefined || comment.user?.type !== 'User' || !isSignPhrase(body) || !claEnabled()) {
         return 'ignored';
     }
     const octokit = newOctokitFromInputs();
@@ -46020,7 +46023,7 @@ async function signFromComment(context = platform_platform().context()) {
         return 'ignored';
     }
     const signer = comment.user;
-    if (!signable(settings)) {
+    if (!signable(settings.signatures)) {
         await createComment(octokit, context, issue.number, `@${signer.login} signatures cannot be recorded here: \`cla.signatures\` is an https:// url. Ask the maintainers how to sign.`);
         return 'refused';
     }
@@ -47931,17 +47934,19 @@ async function handleIssueComment(context = platform_platform().context()) {
         platform_platform().log.info(`issue_comment: ignoring the ${action} action; commands run only on created comments`);
         return;
     }
-    // a comment that is the CLA sign phrase signs, and carries no command
-    const signing = await signFromComment(context).catch(normalizeError);
+    // a comment that is the CLA sign phrase signs, and carries no command; after a signature the
+    // bot's own label write fires no `labeled` event, so the merge gate it would have run runs here
+    const signing = await signFromComment(context).then(async (outcome) => {
+        if (outcome === 'signed') {
+            await tideOnComment(context);
+        }
+        return outcome;
+    }).catch(normalizeError);
     if (signing instanceof Error) {
         platform_platform().fail(`error handling issue comment: ${signing}`);
         return;
     }
     if (signing !== 'ignored') {
-        if (signing === 'signed') {
-            // the bot's own label write fires no `labeled` event: run the merge gate it would have
-            await tideOnComment(context).catch(e => platform_platform().fail(`error handling issue comment: ${normalizeError(e)}`));
-        }
         return;
     }
     const commandConfig = [...new Set(platform_platform().inputs.get('prow-commands', { required: false }).split(/\s+/).filter(command => command !== '').map(command => canonicalCommand(command.toLowerCase())))];
