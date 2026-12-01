@@ -116,17 +116,19 @@ export async function handleIssueComment(context: Context = platform().context()
     return
   }
 
-  // a comment that is the CLA sign phrase signs, and carries no command
-  const signing = await signFromComment(context).catch(normalizeError)
+  // a comment that is the CLA sign phrase signs, and carries no command; after a signature the
+  // bot's own label write fires no `labeled` event, so the merge gate it would have run runs here
+  const signing = await signFromComment(context).then(async (outcome) => {
+    if (outcome === 'signed') {
+      await tideOnComment(context)
+    }
+    return outcome
+  }).catch(normalizeError)
   if (signing instanceof Error) {
     platform().fail(`error handling issue comment: ${signing}`)
     return
   }
   if (signing !== 'ignored') {
-    if (signing === 'signed') {
-      // the bot's own label write fires no `labeled` event: run the merge gate it would have
-      await tideOnComment(context).catch(e => platform().fail(`error handling issue comment: ${normalizeError(e)}`))
-    }
     return
   }
 

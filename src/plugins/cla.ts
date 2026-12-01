@@ -91,7 +91,8 @@ export function parseSignatures(source: string, text: string): Signatures {
     loaded = yaml.load(text)
   }
   catch (e) {
-    throw new Error(`${source}: could not parse the signatures: ${e instanceof Error ? e.message : String(e)}`)
+    // js-yaml throws only Errors (YAMLException)
+    throw new Error(`${source}: could not parse the signatures: ${(e as Error).message}`)
   }
 
   const list = Array.isArray(loaded)
@@ -222,7 +223,7 @@ export async function enforceCla(octokit: Octokit, context: Context, subject: Cl
   })
 
   if (!verdict.signed) {
-    await createCommentOnce(octokit, context, subject.number, marker(verdict), message(verdict, settings))
+    await createCommentOnce(octokit, context, subject.number, marker(verdict), message(verdict, settings, settings.signatures))
   }
   return verdict
 }
@@ -261,12 +262,12 @@ function marker(verdict: ClaVerdict): string {
   return `<!-- prow-github-actions/cla: ${key} -->`
 }
 
-function message(verdict: ClaVerdict, settings: ResolvedCla): string {
+function message(verdict: ClaVerdict, settings: ResolvedCla, source: string): string {
   const cla = settings.document === undefined ? 'Contributor License Agreement (CLA)' : `[Contributor License Agreement (CLA)](${settings.document})`
   const lines = [`Thanks for your pull request. Before it can be merged, every commit author needs to have signed the ${cla}.`, '']
   if (verdict.missing.length > 0) {
     lines.push(`- No signature found for: ${verdict.missing.map(login => `@${login}`).join(', ')}`)
-    if (signable(settings)) {
+    if (signable(source)) {
       lines.push('', 'To sign, read the CLA, then each person listed above comments on this pull request with exactly:', '', '```', claSignPhrase, '```', '')
     }
   }
@@ -284,8 +285,8 @@ function message(verdict: ClaVerdict, settings: ResolvedCla): string {
 }
 
 // signatures can be recorded only in a repository file, not at an https url
-function signable(settings: ResolvedCla): boolean {
-  return settings.signatures !== undefined && !settings.signatures.startsWith('https://')
+function signable(source: string): boolean {
+  return !source.startsWith('https://')
 }
 
 /**
@@ -330,7 +331,8 @@ export function addSignature(source: string, text: string, entry: SignatureEntry
     document = JSON.parse(text)
   }
   catch (e) {
-    throw new Error(`${source}: signing needs a JSON signatures file: ${e instanceof Error ? e.message : String(e)}`)
+    // JSON.parse throws only Errors (SyntaxError)
+    throw new Error(`${source}: signing needs a JSON signatures file: ${(e as Error).message}`)
   }
 
   const list = Array.isArray(document)
@@ -408,7 +410,8 @@ export type SignOutcome = 'ignored' | 'refused' | 'signed'
  * request that is exactly the sign phrase, written by one of the pull
  * request's commit authors, records their signature (login, id, the comment
  * and the pull request) in the signatures file, then re-checks the pull
- * request. Every other comment is `ignored` before any API call; a
+ * request. Every other comment, including one by a bot or by no user, is
+ * `ignored` before any API call; a
  * configuration that cannot be loaded is logged and the comment ignored too,
  * so a conversation comment never fails the run on its account.
  *
@@ -418,7 +421,7 @@ export async function signFromComment(context: Context = platform().context()): 
   const issue = context.payload.issue
   const comment = context.payload.comment
   const body: string = comment?.body ?? ''
-  if (issue?.pull_request === undefined || issue.state !== 'open' || comment === undefined || comment.user?.type === 'Bot' || !isSignPhrase(body) || !claEnabled()) {
+  if (issue?.pull_request === undefined || issue.state !== 'open' || comment === undefined || comment.user?.type !== 'User' || !isSignPhrase(body) || !claEnabled()) {
     return 'ignored'
   }
 
@@ -436,7 +439,7 @@ export async function signFromComment(context: Context = platform().context()): 
   }
 
   const signer = comment.user as { login: string, id: number }
-  if (!signable(settings)) {
+  if (!signable(settings.signatures)) {
     await createComment(octokit, context, issue.number, `@${signer.login} signatures cannot be recorded here: \`cla.signatures\` is an https:// url. Ask the maintainers how to sign.`)
     return 'refused'
   }
