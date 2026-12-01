@@ -14,7 +14,7 @@ on:
   workflow_call:
     inputs:
       prow-commands:
-        description: The /commands to enable on issue_comment; the default is every built-in command except /meow. Listing a dynamic /<key> command needs that labels section in prow.yaml.
+        description: The /commands to enable on issue_comment; the default is every built-in command except /meow and /check-cla (which also switches the CLA plugin on). Listing a dynamic /<key> command needs that labels section in prow.yaml.
         type: string
         required: false
         default: /assign /unassign /cc /uncc /auto-cc /approve /lgtm /hold /close /reopen /lock /retitle /milestone /remove /area /kind /priority /label /lifecycle /stage /status /help /good-first-issue /check-required-labels /retest /test /ok-to-test /label-sync
