@@ -101,8 +101,9 @@ describe('runScheduledJobs', () => {
     expect(report.repositories).toBe(4)
     expect(report.failed.sort()).toEqual(['acme/web', 'globex/core'])
     expect(lines).toContainEqual(expect.objectContaining({ level: 'error', repo: 'acme/web', message: 'web is broken' }))
-    expect(lines).toContainEqual(expect.objectContaining({ level: 'error', repo: 'globex/core', message: 'core refused' }))
-    expect(lines.at(-1)).toMatchObject({ level: 'info', message: 'scheduled jobs ran for 4 repositories, 2 failed' })
+    // a fail() inside the handler is logged by the repository's own platform, tagged with its schedule delivery
+    expect(lines).toContainEqual({ level: 'error', event: 'schedule', repo: 'globex/core', delivery: expect.stringMatching(/^schedule-\d+-globex\/core$/), message: 'core refused' })
+    expect(lines.at(-1)).toEqual({ level: 'info', event: 'schedule', message: 'scheduled jobs ran for 4 repositories, 2 failed' })
   })
 
   it('reports a repository whose handler throws a non-Error as its string form', async () => {
