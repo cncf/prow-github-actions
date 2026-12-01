@@ -521,4 +521,15 @@ describe('assertAuthorizedByOwnersOrMembership on a pull request', () => {
     await expect(authorize('approvers', 'alice', issueContext)).resolves.toBeUndefined()
     await expect(observePull.notCalled()).resolves.toBe('not called')
   })
+
+  it('on an issue, names no ref when root OWNERS_ALIASES fails to fetch with a non-404', async () => {
+    const issueContext = new utils.MockContext(issueCommentEvent)
+    server.use(
+      http.get(`${repo}/contents/OWNERS`, utils.mockResponse(200, contentsResponse('OWNERS', 'approvers:\n- maintainers\n'))),
+      http.get(`${repo}/contents/OWNERS_ALIASES`, utils.mockResponse(500)),
+    )
+
+    // the issue path reads the default branch, so the message carries no ` at <ref>` suffix
+    await expect(authorize('approvers', 'alice', issueContext)).rejects.toThrow('error loading OWNERS files: HttpError')
+  })
 })
