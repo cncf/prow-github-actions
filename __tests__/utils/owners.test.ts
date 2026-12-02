@@ -283,41 +283,76 @@ describe('parseOwnersAliases', () => {
     ]))
   })
 
-  it.each([
-    '',
-    '   \n\n',
-    '# OWNERS_ALIASES\n# none yet\n',
-    'null\n',
-    '~\n',
-    '- alice\n',
-    'just text\n',
-    'other: 42\n',
-    'aliases:\n',
-  ])('treats empty, comment-only, non-mapping or missing-aliases content as no aliases: %j', (contents) => {
-    expect(parseOwnersAliases(contents)).toEqual(new Map())
-  })
-
-  it('rejects syntactically invalid YAML and multi-document streams', () => {
-    expect(() => parseOwnersAliases('aliases:\n  api: [unclosed\n')).toThrow()
-    expect(() => parseOwnersAliases('aliases:\n  a:\n    - alice\n---\naliases:\n  b:\n    - bob\n')).toThrow(
-      'expected a single document in the stream, but found more',
-    )
-  })
-
-  it('treats an empty alias entry (yaml null) as an empty member list', () => {
-    expect(parseOwnersAliases('aliases:\n  empty-group:\n  filled:\n    - alice\n')).toEqual(new Map([
-      ['empty-group', []],
+  it('accepts an explicit empty aliases mapping and empty alias entries', () => {
+    expect(parseOwnersAliases('aliases: {}\n')).toEqual(new Map())
+    expect(parseOwnersAliases('aliases:\n  empty-null:\n  empty-list: []\n  filled:\n    - alice\n')).toEqual(new Map([
+      ['empty-null', []],
+      ['empty-list', []],
       ['filled', ['alice']],
     ]))
   })
 
   it.each([
+    '',
+    '   \n\n',
+    '# OWNERS_ALIASES\n# none yet\n',
+    'aliases:\n  api: [unclosed\n',
+    'aliases:\n  a:\n    - alice\n---\naliases:\n  b:\n    - bob\n',
+  ])('rejects empty, comment-only, invalid or multi-document YAML: %j', (contents) => {
+    expect(() => parseOwnersAliases(contents)).toThrow()
+  })
+
+  it.each([
+    'null\n',
+    '~\n',
+    '- alice\n',
+    'just text\n',
+    'docs/OWNERS_ALIASES\n',
+  ])('rejects non-mapping top-level YAML: %j', (contents) => {
+    expect(() => parseOwnersAliases(contents)).toThrow(
+      'OWNERS_ALIASES: expected a YAML mapping with an aliases key',
+    )
+  })
+
+  it.each([
+    ['alias:\n  sig-api:\n    - alice\n', 'alias'],
+    ['other: 42\n', 'other'],
+    ['alias: 1\nextra: 2\n', 'alias, extra'],
+    ['aliases:\n  a:\n    - alice\nalias:\n  b:\n    - bob\n', 'alias'],
+    ['aliases:\nsig-api:\n  - alice\n', 'sig-api'],
+  ])('rejects unknown top-level keys (such as an alias typo): %j', (contents, key) => {
+    expect(() => parseOwnersAliases(contents)).toThrow(
+      `OWNERS_ALIASES: unknown top-level key(s): ${key}`,
+    )
+  })
+
+  it.each([
+    '{}\n',
+    'aliases:\n',
     'aliases: alice\n',
     'aliases:\n  - alice\n',
     'aliases: 42\n',
-  ])('rejects aliases that is not a mapping: %j', (contents) => {
+  ])('rejects missing, null, or non-mapping aliases: %j', (contents) => {
     expect(() => parseOwnersAliases(contents)).toThrow(
       'OWNERS_ALIASES: aliases must be a mapping of alias names to lists of GitHub usernames',
+    )
+  })
+
+  it.each([
+    ['aliases:\n  "":\n    - alice\n', '""'],
+    ['aliases:\n  "@sig-api":\n    - alice\n', '"@sig-api"'],
+    ['aliases:\n  "@myorg/shadow":\n    - mallory\n', '"@myorg/shadow"'],
+    ['aliases:\n  "sig api":\n    - alice\n', '"sig api"'],
+    ['aliases:\n  " sig-api":\n    - alice\n', '" sig-api"'],
+  ])('rejects invalid alias names: %j', (contents, formatted) => {
+    expect(() => parseOwnersAliases(contents)).toThrow(
+      `OWNERS_ALIASES: invalid alias name ${formatted}`,
+    )
+  })
+
+  it('rejects duplicate alias names that differ only in case', () => {
+    expect(() => parseOwnersAliases('aliases:\n  sig-api:\n    - alice\n  SIG-API:\n    - bob\n')).toThrow(
+      'OWNERS_ALIASES: duplicate alias SIG-API',
     )
   })
 
@@ -325,30 +360,50 @@ describe('parseOwnersAliases', () => {
     ['aliases:\n  sig-api: alice\n', 'sig-api'],
     ['aliases:\n  sig-api:\n    alice: true\n', 'sig-api'],
     ['aliases:\n  sig-api:\n    - alice\n    - 7\n', 'sig-api'],
-  ])('rejects an alias whose value is not a list of strings: %j', (contents, name) => {
+    ['aliases:\n  sig-api:\n    - [alice]\n', 'sig-api'],
+    ['aliases:\n  sig-api:\n    - ""\n', 'sig-api'],
+    ['aliases:\n  sig-api:\n    - "   "\n', 'sig-api'],
+    ['aliases:\n  sig-api:\n    - "alice bob"\n', 'sig-api'],
+    ['aliases:\n  sig-api:\n    - "@alice"\n', 'sig-api'],
+    ['aliases:\n  sig-api:\n    - "@myorg/a/b"\n', 'sig-api'],
+  ])('rejects an alias whose value is not a list of valid usernames or @org/team groups: %j', (contents, name) => {
     expect(() => parseOwnersAliases(contents)).toThrow(
-      `OWNERS_ALIASES: alias ${name} must be a list of GitHub usernames`,
+      `OWNERS_ALIASES: alias ${name} must be a list of GitHub usernames or @<org>/<team-slug> groups`,
+    )
+  })
+
+  it.each([
+    [
+      'aliases:\n  all-approvers:\n    - sig-api-approvers\n    - dave\n  sig-api-approvers:\n    - alice\n',
+      'all-approvers',
+      'sig-api-approvers',
+    ],
+    [
+      'aliases:\n  all-approvers:\n    - SIG-API-Approvers\n  sig-api-approvers:\n    - alice\n',
+      'all-approvers',
+      'sig-api-approvers',
+    ],
+    [
+      'aliases:\n  all-approvers:\n    - all-approvers\n',
+      'all-approvers',
+      'all-approvers',
+    ],
+  ])('rejects nested or self-referencing aliases: %j', (contents, name, target) => {
+    expect(() => parseOwnersAliases(contents)).toThrow(
+      `OWNERS_ALIASES: alias ${name} references alias ${target}; nested aliases are not supported`,
     )
   })
 })
 
 describe('expandAliases', () => {
-  const aliases = parseOwnersAliases([
-    'aliases:',
-    '  sig-api:',
-    '    - alice',
-    '    - bob',
-    '  nested-outer:',
-    '    - sig-api',
-    '    - carol',
-    '  team-alias:',
-    '    - "@myorg/maintainers"',
-    '  empty-alias:',
-    '  dan:',
-    '    - erin',
-    '  "@myorg/shadow":',
-    '    - mallory',
-  ].join('\n'))
+  const aliases = new Map<string, string[]>([
+    ['sig-api', ['alice', 'bob']],
+    ['nested-outer', ['sig-api', 'carol']],
+    ['team-alias', ['@myorg/maintainers']],
+    ['empty-alias', []],
+    ['dan', ['erin']],
+    ['@myorg/shadow', ['mallory']],
+  ])
 
   it('replaces matching alias entries with their members and preserves plain logins', () => {
     expect(expandAliases(['sig-api', 'frank'], aliases)).toEqual(['alice', 'bob', 'frank'])
@@ -456,7 +511,7 @@ describe('ownersInclude', () => {
     const octokit = client([], 'aliases:\n  maintainers: alice\n')
 
     await expect(ownersInclude(octokit as never, context, ['alice'], 'alice')).rejects.toThrow(
-      'OWNERS_ALIASES: alias maintainers must be a list of GitHub usernames',
+      'OWNERS_ALIASES: alias maintainers must be a list of GitHub usernames or @<org>/<team-slug> groups',
     )
   })
 

@@ -471,6 +471,30 @@ describe('assertAuthorizedByOwnersOrMembership on a pull request', () => {
     await expect(observeDirBlob.notCalled()).resolves.toBe('not called')
   })
 
+  it('fails closed on a symlinked OWNERS_ALIASES without fetching its blob', async () => {
+    const observeSymlinkBlob = new utils.ObserveRequest()
+    server.use(
+      pullHandler(),
+      filesHandler(changedFiles('src/file1.txt')),
+      branchHandler(),
+      http.get(`${repo}/git/trees/${baseSha}`, utils.mockResponse(200, {
+        sha: baseSha,
+        truncated: false,
+        tree: [
+          { path: 'OWNERS', mode: '100644', type: 'blob', sha: blobSha('OWNERS') },
+          { path: 'OWNERS_ALIASES', mode: '120000', type: 'blob', sha: 'symlink-aliases' },
+        ],
+      })),
+      http.get(`${repo}/git/blobs/${blobSha('OWNERS')}`, utils.mockResponse(500, null, observeSymlinkBlob)),
+      http.get(`${repo}/git/blobs/symlink-aliases`, utils.mockResponse(500, null, observeSymlinkBlob)),
+    )
+
+    await expect(authorize('approvers', 'alice')).rejects.toThrow(
+      `error loading OWNERS files at ${baseSha}: Error: OWNERS_ALIASES: symlinks are not supported`,
+    )
+    await expect(observeSymlinkBlob.notCalled()).resolves.toBe('not called')
+  })
+
   it('fails closed when OWNERS_ALIASES is malformed in the base tree', async () => {
     server.use(...prHandlers({
       OWNERS: 'approvers:\n- api-approvers\n',
@@ -478,7 +502,7 @@ describe('assertAuthorizedByOwnersOrMembership on a pull request', () => {
     }, ['src/file1.txt']))
 
     await expect(authorize('approvers', 'alice')).rejects.toThrow(
-      `error loading OWNERS files at ${baseSha}: Error: OWNERS_ALIASES: alias api-approvers must be a list of GitHub usernames`,
+      `error loading OWNERS files at ${baseSha}: Error: OWNERS_ALIASES: alias api-approvers must be a list of GitHub usernames or @<org>/<team-slug> groups`,
     )
   })
 
@@ -520,5 +544,17 @@ describe('assertAuthorizedByOwnersOrMembership on a pull request', () => {
 
     await expect(authorize('approvers', 'alice', issueContext)).resolves.toBeUndefined()
     await expect(observePull.notCalled()).resolves.toBe('not called')
+  })
+
+  it('on an issue, a non-404 failure to read root OWNERS_ALIASES is reported without a ref', async () => {
+    const issueContext = new utils.MockContext(issueCommentEvent)
+    server.use(
+      http.get(`${repo}/contents/OWNERS`, utils.mockResponse(200, contentsResponse('OWNERS', 'approvers:\n- maintainers\n'))),
+      http.get(`${repo}/contents/OWNERS_ALIASES`, utils.mockResponse(500, { message: 'boom' })),
+    )
+
+    await expect(authorize('approvers', 'alice', issueContext)).rejects.toThrow(
+      /^error loading OWNERS files: HttpError: boom/,
+    )
   })
 })

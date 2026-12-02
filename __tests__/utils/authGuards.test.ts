@@ -199,10 +199,10 @@ describe('the root OWNERS read', () => {
 
     await expect(assertAuthorizedByOwnersOrMembership(octokit, context, 'reviewers', 'Alice'))
       .rejects
-      .toThrow('OWNERS_ALIASES: alias triage-team must be a list of GitHub usernames')
+      .toThrow('OWNERS_ALIASES: alias triage-team must be a list of GitHub usernames or @<org>/<team-slug> groups')
     await expect(policyAllows(octokit, context, 'trusted', 'Alice', []))
       .rejects
-      .toThrow('OWNERS_ALIASES: alias triage-team must be a list of GitHub usernames')
+      .toThrow('OWNERS_ALIASES: alias triage-team must be a list of GitHub usernames or @<org>/<team-slug> groups')
   })
 })
 

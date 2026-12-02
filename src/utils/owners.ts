@@ -98,41 +98,67 @@ function stringList(
  * Parse the contents of a root OWNERS_ALIASES file. Alias names and member
  * logins are lowercased because GitHub logins are case-insensitive.
  *
+ * A present OWNERS_ALIASES file must be a YAML mapping whose only top-level
+ * key is `aliases` (mapping non-empty, whitespace-free, non-`@` alias names to
+ * lists of non-empty, whitespace-free usernames or `@org/team` groups), with no
+ * duplicate alias names and no nested alias references. Any other shape throws
+ * so a typo or misplaced entry cannot leave an alias name unexpanded as a
+ * literal GitHub username.
+ *
  * @param contents - the yaml contents
  */
 export function parseOwnersAliases(contents: string): OwnersAliases {
-  // a comment-only file holds zero documents, which yaml.load rejects; more than one is refused as yaml.load does
-  const documents: unknown[] = yaml.loadAll(contents)
-  if (documents.length > 1) {
-    throw new yaml.YAMLException('expected a single document in the stream, but found more')
+  const loaded: unknown = yaml.load(contents)
+  if (typeof loaded !== 'object' || loaded === null || Array.isArray(loaded)) {
+    throw new TypeError(`${ownersAliasesPath}: expected a YAML mapping with an aliases key`)
   }
-  const loaded = documents[0]
-  const doc: Record<string, unknown>
-    = typeof loaded === 'object' && loaded !== null && !Array.isArray(loaded)
-      ? (loaded as Record<string, unknown>)
-      : {}
+
+  const doc = loaded as Record<string, unknown>
+  const unknownKeys = Object.keys(doc).filter(key => key !== 'aliases')
+  if (unknownKeys.length > 0) {
+    throw new Error(`${ownersAliasesPath}: unknown top-level key(s): ${unknownKeys.join(', ')}`)
+  }
 
   const raw = doc.aliases
-  if (raw === undefined || raw === null) {
-    return new Map()
-  }
-
-  if (typeof raw !== 'object' || Array.isArray(raw)) {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new TypeError(`${ownersAliasesPath}: aliases must be a mapping of alias names to lists of GitHub usernames`)
   }
 
   const aliases: OwnersAliases = new Map()
   for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+    const normalized = name.toLowerCase()
+    if (normalized.length === 0 || normalized.startsWith('@') || /\s/.test(normalized)) {
+      throw new Error(`${ownersAliasesPath}: invalid alias name ${JSON.stringify(name)}`)
+    }
+    if (aliases.has(normalized)) {
+      throw new Error(`${ownersAliasesPath}: duplicate alias ${name}`)
+    }
     if (value === null) {
-      aliases.set(name.toLowerCase(), [])
+      aliases.set(normalized, [])
       continue
     }
-    if (!Array.isArray(value) || !value.every(v => typeof v === 'string')) {
-      throw new Error(`${ownersAliasesPath}: alias ${name} must be a list of GitHub usernames`)
+    if (!Array.isArray(value) || !value.every(isValidAliasMember)) {
+      throw new Error(`${ownersAliasesPath}: alias ${name} must be a list of GitHub usernames or @<org>/<team-slug> groups`)
     }
-    aliases.set(name.toLowerCase(), value.map(v => v.toLowerCase()))
+    aliases.set(normalized, value.map(v => v.toLowerCase()))
   }
+
+  for (const [name, members] of aliases) {
+    for (const member of members) {
+      if (aliases.has(member)) {
+        throw new Error(`${ownersAliasesPath}: alias ${name} references alias ${member}; nested aliases are not supported`)
+      }
+    }
+  }
+
   return aliases
+}
+
+function isValidAliasMember(value: unknown): value is string {
+  return typeof value === 'string'
+    && value.length > 0
+    && !/\s/.test(value)
+    && (!value.startsWith('@') || parseGroup(value) !== undefined)
 }
 
 /**
@@ -399,6 +425,9 @@ export async function loadOwnersTree(
   const aliasesEntry = wanted.length > 0 ? findAliasesBlob(tree) : undefined
 
   try {
+    if (aliasesEntry?.mode === '120000') {
+      throw new Error(`${ownersAliasesPath}: symlinks are not supported`)
+    }
     const [files, aliases] = await Promise.all([
       Promise.all(
         wanted.map(async (entry) => {
@@ -435,13 +464,13 @@ function listedOwners(tree: TreeListing): { path: string, sha: string }[] {
   ) as { path: string, sha: string }[]
 }
 
-function findAliasesBlob(tree: TreeListing): { sha: string } | undefined {
+function findAliasesBlob(tree: TreeListing): { sha: string, mode?: string } | undefined {
   return tree.tree.find(
     entry =>
       entry.type === 'blob'
       && entry.path === ownersAliasesPath
       && entry.sha !== undefined,
-  ) as { sha: string } | undefined
+  ) as { sha: string, mode?: string } | undefined
 }
 
 function loadAliasesBlob(

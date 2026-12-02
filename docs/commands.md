@@ -196,11 +196,11 @@ aliases:
     - carol
 ```
 
-Any `OWNERS` file may list an alias name under `approvers` or `reviewers`. Alias names and member logins are matched case-insensitively. Expansion is single-level, matching Prow: an entry matching an alias key is replaced by that alias's members, and nested alias references are not expanded. An alias may list `@<org>/<team-slug>` entries, which are expanded as [GitHub groups](#github-groups). Entries starting with `@` are never treated as aliases.
+Any `OWNERS` file may list an alias name under `approvers` or `reviewers`. Alias names and member logins are matched case-insensitively. Expansion is single-level (as in Prow): an entry matching an alias key is replaced by that alias's members, and nested alias references in `OWNERS_ALIASES` are rejected. An alias may list `@<org>/<team-slug>` entries, which are expanded as [GitHub groups](#github-groups). Entries starting with `@` are never treated as aliases, and alias names cannot be empty, contain whitespace, or start with `@`.
 
-Like `OWNERS`, `OWNERS_ALIASES` is read from the current tip of the pull request's base branch (or the default branch for issues and the `trusted` authorization policy) and memoized per ref for the run. Reading it needs only repository read access (`GITHUB_TOKEN` is sufficient). A missing `OWNERS_ALIASES` file is ignored. An `OWNERS_ALIASES` file alone does not enable OWNERS mode. A malformed `OWNERS_ALIASES` file fails closed like a malformed `OWNERS` file.
+Like `OWNERS`, `OWNERS_ALIASES` is read from the current tip of the pull request's base branch (or the default branch for issues and the `trusted` authorization policy) and memoized per ref for the run. Reading it needs only repository read access (`GITHUB_TOKEN` is sufficient). A missing `OWNERS_ALIASES` file is ignored, and an `OWNERS_ALIASES` file alone does not enable OWNERS mode. When `OWNERS_ALIASES` is present, it must be a YAML mapping whose only top-level key is `aliases` (`aliases: {}` for an empty alias map) with non-empty, whitespace-free username or `@<org>/<team-slug>` member entries, no duplicate alias names, and no nested alias references; any other shape (such as an empty or comment-only file, a typo like `alias:`, non-mapping YAML, a malformed `@…` member, or an alias referencing an alias) fails closed like a malformed `OWNERS` file.
 
-Only `OWNERS_ALIASES` at the repository root is read. Files with that name in subdirectories are ignored. Because alias names share the same namespace as GitHub logins, a defined alias replaces its key everywhere `OWNERS` files are evaluated, so a GitHub user with that login is excluded unless listed inside the alias. Any entry in `OWNERS` that does not match a key in root `OWNERS_ALIASES` (such as a removed, misspelled, or nested alias) is treated as a literal GitHub username and would admit a GitHub account with that handle. Remove references from `OWNERS` files before deleting an alias, or leave the alias empty (`alias: []`) so it still expands to nobody.
+Only `OWNERS_ALIASES` at the repository root is read; files with that name in subdirectories are ignored, and symlinked `OWNERS_ALIASES` files are not supported. Because alias names share the same namespace as GitHub logins, a defined alias replaces its key everywhere `OWNERS` files are evaluated and alias names cannot be referenced inside `OWNERS_ALIASES`, so a GitHub user whose login matches an alias key cannot be named directly in `OWNERS` or `OWNERS_ALIASES` (rename the alias, or include the user through a GitHub group). Any entry in `OWNERS` that does not match a key in root `OWNERS_ALIASES` (such as a removed or misspelled alias) is treated as a literal GitHub username and would admit a GitHub account with that handle. Remove references from `OWNERS` files before deleting an alias, or leave the alias empty (`alias: []`) so it still expands to nobody.
 
 ### GitHub groups
 
@@ -348,7 +348,7 @@ The pull request plugins resolve the same set of OWNERS files per changed file. 
 Authorization fails closed:
 
 - a changed file with no covering `OWNERS` file fails the command with an error naming the file;
-- an `OWNERS` or `OWNERS_ALIASES` file that cannot be fetched or parsed (for example `approvers` or an alias is not a list) fails the command;
+- an `OWNERS` or `OWNERS_ALIASES` file that cannot be fetched or parsed (for example `approvers` is not a list, `OWNERS_ALIASES` has missing or unknown top-level keys, or an alias references another alias) fails the command;
 - the org-member/collaborator fallback (and [`authorization.review`](./configuration.md#authorization), which only widens it) applies only when the repository has **no** `OWNERS` file at all.
 
 ### File format

@@ -11,7 +11,7 @@ import { runBundle } from './runBundle'
 vi.setConfig({ testTimeout: 30_000 })
 
 // Root `OWNERS_ALIASES` expansion (src/utils/owners.ts: parseOwnersAliases, expandAliases,
-// loadOwnersTree, probeOwners, expandOwnersSet, ownersInclude; src/utils/auth.ts: retrieveOwnersAliases),
+// loadOwnersTree, probeOwners, probeOwnersAliases, expandOwnersSet, ownersInclude),
 // driven through dist/index.js across /lgtm, /approve ([APPROVALNOTIFIER] + suggestApprovers),
 // blunderbuss, issue root OWNERS, authorization.labels: trusted, truncated-tree probes, and fail-closed
 // parse/API errors.
@@ -129,40 +129,23 @@ describe('dist/index.js OWNERS_ALIASES', () => {
     expect(requested[0]?.sort()).toEqual(['alice', 'carol'])
   })
 
-  it('expands an alias that references a @org/team group and never treats @-prefixed entries as aliases', async () => {
+  it('expands an alias that references a @org/team group alongside a direct @org/team entry', async () => {
     routeOwners(
       {
-        OWNERS_ALIASES: 'aliases:\n  team-alias:\n    - "@codertocat/reviewers"\n  "@codertocat/shadow":\n    - mallory\n',
-        OWNERS: 'reviewers:\n- team-alias\n- "@codertocat/shadow"\n',
+        OWNERS_ALIASES: 'aliases:\n  team-alias:\n    - "@codertocat/reviewers"\n',
+        OWNERS: 'reviewers:\n- team-alias\n- "@codertocat/other"\n',
       },
       ['x.go'],
       { user: { login: 'some-author' } },
     )
     gh.route('GET', '/orgs/Codertocat/teams/reviewers/members', { status: 200, body: [{ login: 'Alice' }] })
-    gh.route('GET', '/orgs/Codertocat/teams/shadow/members', { status: 404, body: { message: 'Not Found' } })
+    gh.route('GET', '/orgs/Codertocat/teams/other/members', { status: 404, body: { message: 'Not Found' } })
     gh.route('POST', `${repo}/statuses/headsha`, { status: 201, body: {} })
     routeLabelWrite()
 
     const allowed = await lgtm(prCommentEvent('/lgtm', 'alice'))
     expect(allowed.status, allowed.stdout).toBe(0)
     expect(gh.requestsMatching('POST', /\/issues\/1\/labels$/).map(r => r.body)).toEqual([{ labels: ['lgtm'] }])
-
-    gh.reset()
-    gh.mergeQueueFallback({ pullRequestId: 'PR_none', headOid: pullReqOpenedEvent.pull_request.head.sha, enabled: false })
-    routeOwners(
-      {
-        OWNERS_ALIASES: 'aliases:\n  "@codertocat/shadow":\n    - mallory\n',
-        OWNERS: 'reviewers:\n- "@codertocat/shadow"\n',
-      },
-      ['x.go'],
-      { user: { login: 'some-author' } },
-    )
-    gh.route('GET', '/orgs/Codertocat/teams/shadow/members', { status: 404, body: { message: 'Not Found' } })
-    gh.route('POST', `${repo}/issues/1/comments`, { status: 201, body: {} })
-
-    const denied = await lgtm(prCommentEvent('/lgtm', 'mallory'))
-    expect(denied.status, denied.stdout).toBe(1)
-    expect(denied.errors.some(e => e.includes('mallory is not a reviewer or approver for any changed file'))).toBe(true)
   })
 
   it('on an issue, authorizes via root OWNERS_ALIASES (including @org/team) and replaces colliding alias names', async () => {
@@ -268,13 +251,8 @@ describe('dist/index.js OWNERS_ALIASES', () => {
     expect(gh.requestsMatching('POST', /\/issues\/1\/labels$/).map(r => r.body)).toEqual([{ labels: ['lgtm'] }])
   })
 
-  it.each([
-    ['comment-only', '# OWNERS_ALIASES\n# none yet\n'],
-    ['a yaml list', '- alice\n'],
-    ['missing aliases key', 'other: 1\n'],
-    ['null aliases key', 'aliases:\n'],
-  ])('treats %s OWNERS_ALIASES as empty and refuses unlisted commenters', async (_label, contents) => {
-    routeOwners({ OWNERS: 'reviewers:\n- api-reviewers\n', OWNERS_ALIASES: contents }, ['x.go'], { user: { login: 'some-author' } })
+  it('treats an explicit empty aliases mapping (aliases: {}) as empty and refuses unlisted commenters', async () => {
+    routeOwners({ OWNERS: 'reviewers:\n- api-reviewers\n', OWNERS_ALIASES: 'aliases: {}\n' }, ['x.go'], { user: { login: 'some-author' } })
     gh.route('POST', `${repo}/issues/1/comments`, { status: 201, body: {} })
 
     const result = await lgtm(prCommentEvent('/lgtm', 'alice'))
@@ -285,11 +263,25 @@ describe('dist/index.js OWNERS_ALIASES', () => {
   })
 
   it.each([
+    ['comment-only content', '# OWNERS_ALIASES\n# none yet\n', 'YAMLException: expected a document, but the input is empty'],
     ['multiple yaml documents', 'aliases:\n  api:\n  - alice\n---\naliases:\n  api:\n  - bob\n', 'YAMLException: expected a single document in the stream, but found more'],
-    ['aliases is a scalar', 'aliases: alice\n', 'TypeError: OWNERS_ALIASES: aliases must be a mapping of alias names to lists of GitHub usernames'],
+    ['a non-mapping scalar', 'docs/OWNERS_ALIASES\n', 'TypeError: OWNERS_ALIASES: expected a YAML mapping with an aliases key'],
+    ['a null document', 'null\n', 'TypeError: OWNERS_ALIASES: expected a YAML mapping with an aliases key'],
+    ['a yaml list', '- alice\n', 'TypeError: OWNERS_ALIASES: expected a YAML mapping with an aliases key'],
+    ['an unknown top-level key (alias typo)', 'alias:\n  api:\n  - alice\n', 'Error: OWNERS_ALIASES: unknown top-level key(s): alias'],
+    ['missing aliases key', '{}\n', 'TypeError: OWNERS_ALIASES: aliases must be a mapping of alias names to lists of GitHub usernames'],
+    ['null aliases key', 'aliases:\n', 'TypeError: OWNERS_ALIASES: aliases must be a mapping of alias names to lists of GitHub usernames'],
     ['aliases is a list', 'aliases:\n- alice\n', 'TypeError: OWNERS_ALIASES: aliases must be a mapping of alias names to lists of GitHub usernames'],
-    ['an alias is a scalar', 'aliases:\n  api: alice\n', 'Error: OWNERS_ALIASES: alias api must be a list of GitHub usernames'],
-    ['an alias contains a non-string', 'aliases:\n  api:\n  - alice\n  - 7\n', 'Error: OWNERS_ALIASES: alias api must be a list of GitHub usernames'],
+    ['an empty alias name', 'aliases:\n  "":\n  - alice\n', 'Error: OWNERS_ALIASES: invalid alias name ""'],
+    ['an @-prefixed alias name', 'aliases:\n  "@codertocat/shadow":\n  - mallory\n', 'Error: OWNERS_ALIASES: invalid alias name "@codertocat/shadow"'],
+    ['an alias name with whitespace', 'aliases:\n  "sig api":\n  - alice\n', 'Error: OWNERS_ALIASES: invalid alias name "sig api"'],
+    ['case-differing duplicate alias names', 'aliases:\n  api:\n  - alice\n  API:\n  - bob\n', 'Error: OWNERS_ALIASES: duplicate alias API'],
+    ['an alias is a scalar', 'aliases:\n  api: alice\n', 'Error: OWNERS_ALIASES: alias api must be a list of GitHub usernames or @<org>/<team-slug> groups'],
+    ['an alias contains a non-string', 'aliases:\n  api:\n  - alice\n  - 7\n', 'Error: OWNERS_ALIASES: alias api must be a list of GitHub usernames or @<org>/<team-slug> groups'],
+    ['an alias contains an empty member', 'aliases:\n  api:\n  - ""\n', 'Error: OWNERS_ALIASES: alias api must be a list of GitHub usernames or @<org>/<team-slug> groups'],
+    ['an alias contains a member with whitespace', 'aliases:\n  api:\n  - "alice bob"\n', 'Error: OWNERS_ALIASES: alias api must be a list of GitHub usernames or @<org>/<team-slug> groups'],
+    ['an alias contains a malformed @ member', 'aliases:\n  api:\n  - "@alice"\n', 'Error: OWNERS_ALIASES: alias api must be a list of GitHub usernames or @<org>/<team-slug> groups'],
+    ['a nested alias reference', 'aliases:\n  all-approvers:\n  - api\n  - dave\n  api:\n  - alice\n', 'Error: OWNERS_ALIASES: alias all-approvers references alias api; nested aliases are not supported'],
   ])('fails closed when OWNERS_ALIASES has %s', async (_label, contents, message) => {
     routeOwners({ OWNERS: 'reviewers:\n- api\n', OWNERS_ALIASES: contents }, ['x.go'], { user: { login: 'some-author' } })
     gh.route('POST', `${repo}/issues/1/comments`, { status: 201, body: {} })
@@ -301,6 +293,29 @@ describe('dist/index.js OWNERS_ALIASES', () => {
     expect(gh.requestsMatching('POST', /\/issues\/1\/labels$/)).toEqual([])
   })
 
+  it('fails closed when OWNERS_ALIASES in the base tree is a symlink', async () => {
+    gh.route('GET', `${repo}/git/trees/basesha`, {
+      status: 200,
+      body: {
+        sha: 'basesha',
+        truncated: false,
+        tree: [
+          { path: 'OWNERS', mode: '100644', type: 'blob', sha: blobSha('OWNERS') },
+          { path: 'OWNERS_ALIASES', mode: '120000', type: 'blob', sha: 'symlink-aliases' },
+        ],
+      },
+    })
+    routeOwners({}, ['x.go'], { user: { login: 'some-author' } })
+    gh.route('POST', `${repo}/issues/1/comments`, { status: 201, body: {} })
+
+    const result = await lgtm(prCommentEvent('/lgtm', 'alice'))
+
+    expect(result.status, result.stdout).toBe(1)
+    expect(result.errors.some(e => e.includes('error loading OWNERS files at basesha: Error: OWNERS_ALIASES: symlinks are not supported'))).toBe(true)
+    expect(gh.requestsMatching('GET', /\/git\/blobs\//)).toEqual([])
+    expect(gh.requestsMatching('POST', /\/issues\/1\/labels$/)).toEqual([])
+  })
+
   it('on an issue, fails closed when root OWNERS_ALIASES fails to fetch', async () => {
     routeRootFile('OWNERS', 'reviewers:\n- triage-team\n')
     gh.route('GET', `${repo}/contents/OWNERS_ALIASES`, { status: 500, body: { message: 'boom' } })
@@ -309,7 +324,7 @@ describe('dist/index.js OWNERS_ALIASES', () => {
     const result = await lgtm(comment('/lgtm', 'some-author'))
 
     expect(result.status, result.stdout).toBe(1)
-    expect(result.errors.some(e => e.includes('error loading OWNERS files'))).toBe(true)
+    expect(result.errors.some(e => e.includes('error loading OWNERS files: '))).toBe(true)
     expectCommandThenConfig([rootOwnersRead, rootAliasesRead, commentPost])
   })
 
