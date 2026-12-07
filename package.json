@@ -56,7 +56,7 @@
   },
   "devDependencies": {
     "@antfu/eslint-config": "^10.0.0",
-    "@cloudflare/workers-types": "^5.20261128.1",
+    "@cloudflare/workers-types": "^5.20261201.1",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
     "@types/node": "^24",
@@ -68,7 +68,7 @@
     "msw": "^3.0.8",
     "typescript": "^6.0.3",
     "vitest": "^5.0.0",
-    "wrangler": "^4.169.0"
+    "wrangler": "^4.170.0"
   },
   "overrides": {
     "katex": "^0.19.1",
