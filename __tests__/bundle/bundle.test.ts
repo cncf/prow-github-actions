@@ -2155,6 +2155,7 @@ describe('dist/index.js', () => {
     const builtins = [
       'approved',
       'do-not-merge/hold',
+      'do-not-merge/work-in-progress',
       'good first issue',
       'help wanted',
       'hold',

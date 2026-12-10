@@ -99,6 +99,12 @@ tide:
 hold:
   label: do-not-merge/hold
 
+# keep do-not-merge/work-in-progress on drafts and WIP titles; these are the defaults
+wip:
+  label: do-not-merge/work-in-progress
+  title_regexp: '(?i)^\W?WIP\W'
+  drafts: true
+
 # reviewers requested from OWNERS files when a pull request opens
 blunderbuss:
   request_count: 2
@@ -167,6 +173,7 @@ Source | Labels | Color, description
 every `labels.<key>` section | `<key>/<value>`; the `/label` allowlist `labels.labels` verbatim | from the value's `color` and `description`
 built-in `/lifecycle`, `/stage`, `/status` values | `lifecycle/frozen`, `lifecycle/stale`, `lifecycle/rotten`, `stage/alpha`, `stage/beta`, `stage/stable`, `status/approved-for-milestone`, `status/in-progress`, `status/in-review` | only when the configuration has no section of that key
 the action's own commands | `lgtm`, `approved`, `hold.label` (`do-not-merge/hold`) and the legacy `hold`, `help wanted`, `good first issue` | built-in
+the [`wip`](#wip) plugin | `wip.label` (`do-not-merge/work-in-progress`) | built-in
 `require_matching_label` | every `missing_label` | `ededed` for `needs-*`
 
 Precedence per label: the configuration's `color`/`description`, then the built-in
@@ -178,7 +185,7 @@ Label | Color
 --- | ---
 `lgtm` | `15dd18`
 `approved` | `0ffa16`
-`hold`, `do-not-merge/hold` | `e11d21`
+`hold`, `do-not-merge/hold`, `do-not-merge/work-in-progress` | `e11d21`
 `help wanted` | `006b75`
 `good first issue` | `7057ff`
 `lifecycle/frozen` | `d3e2f0`
@@ -301,6 +308,23 @@ The label is in the [label catalogue](#the-label-catalogue) and, like every comm
 must exist in the repository. It is refused by `/label` and `/remove-label`. Set
 `label: hold` to keep the pre-`do-not-merge/hold` name; see
 [upgrading](./automatic-merging.md#upgrading-from-the-hold-label).
+
+### `wip`
+
+Modelled on Prow's [`wip`](https://github.com/kubernetes-sigs/prow/tree/main/pkg/plugins/wip)
+plugin: keep a `do-not-merge/work-in-progress` label on a pull request that is a draft or whose
+title marks it as a work in progress (`WIP: …`, `[WIP] …`, `(wip) …`), and take it off once it
+is neither. The default `tide.missing_labels` (`do-not-merge/*`) then keeps such a pull request
+from merging, `lgtm` or not. The section is optional and only changes the defaults.
+
+Field | Default | Meaning
+--- | --- | ---
+`label` | `do-not-merge/work-in-progress` | the label the plugin adds and removes; keep it matched by `tide.missing_labels`
+`title_regexp` | `(?i)^\W?WIP\W` | a title that matches marks a work in progress; a leading `(?i)` makes it case-insensitive, as in Prow
+`drafts` | `true` | a draft pull request is a work in progress too
+
+The label is synced on the [`pull_request` events](./events.md#which-events-each-feature-needs)
+and by the [`sweep` job](./cron-jobs.md#sweep), which covers fork pull requests.
 
 ### `blunderbuss`
 
@@ -486,8 +510,8 @@ Both forms share one parser. The top level `labels` key decides which form a doc
 `labels` is | Form | The `/label` allowlist is
 --- | --- | ---
 a **list** | legacy: every top level key is a label section | the top level `labels` list
-a **mapping** | new: `require_matching_label`, `tide`, `hold`, `blunderbuss`, `approve`, `lgtm`, `sweep`, `authorization` may sit alongside | `labels.labels`
-absent, and `require_matching_label`, `tide`, `hold`, `blunderbuss`, `approve`, `lgtm`, `sweep` or `authorization` is present | new | `labels.labels`
+a **mapping** | new: `require_matching_label`, `tide`, `hold`, `wip`, `blunderbuss`, `approve`, `lgtm`, `sweep`, `authorization` may sit alongside | `labels.labels`
+absent, and `require_matching_label`, `tide`, `hold`, `wip`, `blunderbuss`, `approve`, `lgtm`, `sweep` or `authorization` is present | new | `labels.labels`
 absent otherwise | legacy | none
 
 ```yaml
@@ -518,7 +542,7 @@ Key | Rule
 --- | ---
 `labels` | per section: a repository section replaces the organization section of the same name; other organization sections survive
 `require_matching_label` | lists concatenate, organization rules first
-`tide`, `hold`, `blunderbuss`, `approve`, `lgtm`, `sweep`, `authorization` | shallow merge; a repository field wins
+`tide`, `hold`, `wip`, `blunderbuss`, `approve`, `lgtm`, `sweep`, `authorization` | shallow merge; a repository field wins
 `authorization.users` | lists union, organization logins first, duplicates dropped case-insensitively
 
 ```yaml

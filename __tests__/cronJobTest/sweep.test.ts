@@ -296,6 +296,35 @@ describe('sweep on a repository without OWNERS files', () => {
     expect(await add.body()).toEqual({ labels: ['needs-kind'] })
   })
 
+  it('syncs the work-in-progress label from the listing before the merge path, which then sees it', async () => {
+    server.use(prowYaml('wip: {}\n'))
+    const items = [
+      { ...pull({ number: 1, labels: ['lgtm'], updated: ago(60_000) }), title: 'WIP: not yet' },
+      { ...pull({ number: 2, labels: ['lgtm', 'do-not-merge/work-in-progress'], updated: ago(120_000) }), title: 'ready now' },
+      { ...pull({ number: 3, draft: true, labels: ['do-not-merge/work-in-progress'], updated: ago(180_000) }), title: 'draft' },
+    ]
+    // after the write, the pull request read by tide carries the synced labels
+    const synced: Record<number, string[]> = { 1: ['lgtm', 'do-not-merge/work-in-progress'], 2: ['lgtm'], 3: ['do-not-merge/work-in-progress'] }
+    const add = new utils.ObserveRequest()
+    const remove = new utils.ObserveRequest()
+    const merge = new utils.ObserveRequest()
+    server.use(
+      http.get(`${repo}/pulls`, () => json(items)),
+      http.get(`${repo}/pulls/:number`, ({ params }) => {
+        const item = items.find(pr => pr.number === Number(params.number))!
+        return json({ ...item, labels: synced[item.number].map(name => ({ name })) })
+      }),
+      utils.repoHasLabels(['do-not-merge/work-in-progress']),
+      http.post(`${repo}/issues/1/labels`, utils.mockResponse(200, [], add)),
+      http.delete(`${repo}/issues/2/labels/do-not-merge%2Fwork-in-progress`, utils.mockResponse(200, [], remove)),
+      http.put(`${repo}/pulls/2/merge`, utils.mockResponse(200, { merged: true }, merge)),
+    )
+
+    await expect(sweep(context)).resolves.toEqual({ candidates: [1, 2, 3], merged: [2], enqueued: [], failures: [] })
+    expect(await add.body()).toEqual({ labels: ['do-not-merge/work-in-progress'] })
+    await expect(remove.called()).resolves.toBe('called')
+  })
+
   it('on a branch that requires a merge queue the pr is enqueued and counted, and the summary says so', async () => {
     servePulls([{ number: 1, labels: ['lgtm'] }])
     const merge = new utils.ObserveRequest()
@@ -446,6 +475,9 @@ describe('sweep on a repository with OWNERS files', () => {
         return json([{ id: 1, state: 'COMMENTED', user: { login: 'bob' } }])
       }),
       http.post(`${repo}/pulls/:number/requested_reviewers`, utils.mockResponse(201, {}, reviewers)),
+      // the wip step labels the draft #3
+      utils.repoHasLabels(['area/sdk', 'approved', 'do-not-merge/work-in-progress', 'lgtm', 'needs-kind']),
+      http.post(`${repo}/issues/3/labels`, utils.mockResponse(200, [])),
     )
 
     await expect(sweep(context)).resolves.toMatchObject({ failures: [] })

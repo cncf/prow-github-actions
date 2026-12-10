@@ -95,7 +95,7 @@ describe('dist/index.js schedule sweep job arms', () => {
       gh.route('GET', `${repo}/git/trees/master`, { status: 200, body: { sha: 'master', truncated: false, tree: Object.keys(ownersFiles).map(path => ({ path, type: 'blob', sha: blobSha(path) })) } })
       routeOwners(ownersFiles, ['sdk/x.go'], pr)
       gh.route('GET', `${repo}/issues/1`, { status: 200, body: { labels: [] } })
-      gh.route('GET', `${repo}/labels`, { status: 200, body: ['area/sdk', 'approved', 'lgtm'].map(name => ({ name })) })
+      gh.route('GET', `${repo}/labels`, { status: 200, body: ['area/sdk', 'approved', 'do-not-merge/work-in-progress', 'lgtm'].map(name => ({ name })) })
       gh.route('POST', `${repo}/issues/1/labels`, { status: 200, body: [] })
       gh.route('GET', `${repo}/pulls/1/reviews`, { status: 200, body: reviews })
       gh.route('POST', `${repo}/pulls/1/requested_reviewers`, { status: 201, body: {} })

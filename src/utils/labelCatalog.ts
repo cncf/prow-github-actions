@@ -3,7 +3,7 @@ import type { LabelValue, ProwConfig } from './config'
 import { okToTestLabel } from '../issueComment/trigger'
 import { legacyHoldLabel } from '../labels/hold'
 import { prefixedLabelCommands, sectionFor } from '../labels/prefixed'
-import { resolveHoldLabel } from './config'
+import { resolveHoldLabel, resolveWipLabel } from './config'
 
 /**
  * Colors and descriptions of the labels the action manages itself. They
@@ -15,6 +15,7 @@ export const builtinLabelDefaults: Record<string, Omit<LabelValue, 'name'>> = {
   'approved': { color: '0ffa16', description: 'Indicates a PR has been approved by an approver from all required OWNERS files.' },
   'hold': { color: 'e11d21', description: 'Indicates that a PR should not merge because someone has issued a /hold command.' },
   'do-not-merge/hold': { color: 'e11d21', description: 'Indicates that a PR should not merge because someone has issued a /hold command.' },
+  'do-not-merge/work-in-progress': { color: 'e11d21', description: 'Indicates that a PR should not merge because it is a work in progress.' },
   'help wanted': { color: '006b75', description: 'Denotes an issue that needs help from a contributor. Must meet "help wanted" guidelines.' },
   'good first issue': { color: '7057ff', description: 'Denotes an issue ready for a new contributor, according to the "help wanted" guidelines.' },
   'ok-to-test': { color: '15dd18', description: 'Indicates a non-member PR verified by an org member that is safe to test.' },
@@ -31,7 +32,7 @@ const needsLabelColor = 'ededed'
  * sections (prefixed `<key>/<value>`, the `/label` allowlist verbatim), the
  * built-in `/lifecycle`, `/stage` and `/status` values where the yaml has no
  * section, the labels the action's own commands apply (`hold.label` and
- * the legacy `hold`, `ok-to-test`), and every `require_matching_label` missing label. Names are unique
+ * the legacy `hold`, `ok-to-test`, `wip.label`), and every `require_matching_label` missing label. Names are unique
  * case-insensitively (first definition wins) and sorted.
  *
  * @param config - the merged prow configuration
@@ -57,6 +58,7 @@ export function desiredLabels(config: ProwConfig): LabelValue[] {
   for (const name of ['lgtm', 'approved', ...holdLabels, 'help wanted', 'good first issue', okToTestLabel]) {
     labels.push({ name })
   }
+  labels.push({ name: resolveWipLabel(config.wip) })
   for (const rule of config.require_matching_label) {
     labels.push({ name: rule.missing_label })
   }

@@ -6,7 +6,7 @@ import { okToTestLabel } from '../src/issueComment/trigger'
 import { fixedLabelCommands } from '../src/labels/fixed'
 import { legacyHoldLabel } from '../src/labels/hold'
 import { isProtectedLabel, labelCommandName, prefixedLabelCommands } from '../src/labels/prefixed'
-import { defaultHoldLabel } from '../src/utils/config'
+import { defaultHoldLabel, defaultWipLabel } from '../src/utils/config'
 import { builtinLabelDefaults } from '../src/utils/labelCatalog'
 import { treeRoot } from './treeRoot'
 
@@ -107,13 +107,13 @@ describe(`${docPath} built-in labels table agrees with src/utils/labelCatalog.ts
   const rows = table('Label | Applied by | Meaning')
   const labels = rows.flatMap(([label]) => codes(label))
 
-  it('names lgtm, approved, the hold labels, the help labels and ok-to-test', () => {
-    const expected = ['lgtm', 'approved', defaultHoldLabel, 'hold.label', legacyHoldLabel, ...fixedLabelCommands.flatMap(cmd => cmd.add), okToTestLabel]
+  it('names lgtm, approved, the hold labels, the help labels, ok-to-test and the wip label', () => {
+    const expected = ['lgtm', 'approved', defaultHoldLabel, 'hold.label', legacyHoldLabel, ...fixedLabelCommands.flatMap(cmd => cmd.add), okToTestLabel, defaultWipLabel, 'wip.label']
     expect(sorted(labels)).toEqual(sorted([...new Set(expected)]))
   })
 
-  it('has a catalogue color for every listed label except the hold.label placeholder', () => {
-    for (const label of labels.filter(name => name !== 'hold.label')) {
+  it('has a catalogue color for every listed label except the hold.label and wip.label placeholders', () => {
+    for (const label of labels.filter(name => name !== 'hold.label' && name !== 'wip.label')) {
       expect(builtinLabelDefaults, label).toHaveProperty(label)
     }
   })
