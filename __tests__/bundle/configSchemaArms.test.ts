@@ -66,6 +66,11 @@ describe('dist/index.js prow.yaml schema rejections', () => {
     ['blunderbuss.ignore_authors with a non-string entry', 'blunderbuss:\n  ignore_authors: [{ login: bot }]\n', `${source}: blunderbuss.ignore_authors must be a list of GitHub usernames`],
     ['approve that is not a mapping', 'approve: true\n', `${source}: approve must be a mapping`],
     ['approve.github_review that is not a boolean', 'approve:\n  github_review: mirror\n', `${source}: approve.github_review must be a boolean`],
+    ['wip that is not a mapping', 'wip: true\n', `${source}: wip must be a mapping`],
+    ['wip.drafts that is not a boolean', 'wip:\n  drafts: on please\n', `${source}: wip.drafts must be a boolean`],
+    ['an empty wip.label', 'wip:\n  label: ""\n', `${source}: wip.label must be a non-empty string`],
+    ['wip.title_regexp that is not a string', 'wip:\n  title_regexp: [WIP]\n', `${source}: wip.title_regexp must be a non-empty string`],
+    ['wip.title_regexp that does not compile', 'wip:\n  title_regexp: "(?i)^[WIP"\n', `${source}: wip.title_regexp does not compile: SyntaxError`],
     ['lgtm that is not a mapping', 'lgtm: [bind_to_commit]\n', `${source}: lgtm must be a mapping`],
     ['lgtm.bind_to_commit that is not a boolean', 'lgtm:\n  bind_to_commit: 1\n', `${source}: lgtm.bind_to_commit must be a boolean`],
   ])('%s fails the command naming the field, with no label write', async (_name, yaml, message) => {

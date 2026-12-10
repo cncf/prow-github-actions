@@ -151,6 +151,7 @@ Label | Applied by | Meaning
 `approved` | the [approve plugin](./commands.md#approve) | every changed file is covered by an approver
 `do-not-merge/hold` (or `hold.label`), legacy `hold` | `/hold` | blocks the merge
 `help wanted`, `good first issue` | `/help`, `/good-first-issue` | see above
+`do-not-merge/work-in-progress` (or `wip.label`) | the [wip plugin](./configuration.md#wip) | the pull request is a draft or its title says WIP; blocks the merge
 `ok-to-test` | `/ok-to-test` | a maintainer trusts the pull request: its GitHub Actions runs held for approval are approved, now and on every later push ([trigger](./commands.md#trigger)). Remove it by hand to stop that
 
 ## Removing labels

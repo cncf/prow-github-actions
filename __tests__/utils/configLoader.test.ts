@@ -223,6 +223,7 @@ describe('loadProwConfig', () => {
         require_matching_label: [],
         tide: {},
         hold: {},
+        wip: {},
         blunderbuss: {},
         approve: {},
         lgtm: {},

@@ -10,6 +10,8 @@ import { lgtmSettings } from '../src/plugins/lgtmBinding'
 import {
   defaultOwnersTideLabels,
   defaultSweepLookback,
+  defaultWipLabel,
+  defaultWipTitleRegexp,
   mergeProwConfig,
   orgConfigPath,
   orgConfigRepos,
@@ -74,6 +76,7 @@ const example = parseProwConfig(docPath, yamlBlock('`prow.yaml`'))
 const resolvedDefaults: Record<string, Record<string, unknown>> = {
   tide: { ...resolveTide({}, '') },
   hold: { label: resolveHoldLabel({}) },
+  wip: { label: defaultWipLabel, title_regexp: defaultWipTitleRegexp, drafts: true },
   blunderbuss: { ...blunderbussSettings(empty) },
   approve: { ...approveSettings(empty) },
   lgtm: { ...lgtmSettings(empty) },
@@ -88,7 +91,7 @@ describe(`${docPath} prow.yaml example`, () => {
     expect(example.require_matching_label).toHaveLength(2)
   })
 
-  it.each(['tide', 'hold', 'approve', 'lgtm', 'sweep', 'authorization'])('spells out the code defaults of %s, as its comment claims', (key) => {
+  it.each(['tide', 'hold', 'wip', 'approve', 'lgtm', 'sweep', 'authorization'])('spells out the code defaults of %s, as its comment claims', (key) => {
     expect(example[key as keyof ProwConfig]).toEqual(resolvedDefaults[key])
   })
 

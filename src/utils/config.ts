@@ -61,6 +61,15 @@ export interface HoldConfig {
   label?: string
 }
 
+export interface WipConfig {
+  /** the label the plugin maintains; default `do-not-merge/work-in-progress` */
+  label?: string
+  /** a pull request whose title matches is a work in progress; default Prow's `(?i)^\W?WIP\W` */
+  title_regexp?: string
+  /** a draft pull request is a work in progress too; default true */
+  drafts?: boolean
+}
+
 export interface BlunderbussConfig {
   /** reviewers to request per pull request; default 2 */
   request_count?: number
@@ -134,6 +143,7 @@ export interface ProwConfig {
   require_matching_label: RequireMatchingLabel[]
   tide: TideConfig
   hold: HoldConfig
+  wip: WipConfig
   blunderbuss: BlunderbussConfig
   approve: ApproveConfig
   lgtm: LgtmConfig
@@ -148,6 +158,9 @@ const mergeQueueModes = ['auto', 'off'] as const
 const colorPattern = /^[0-9a-f]{6}$/i
 
 export const defaultHoldLabel = 'do-not-merge/hold'
+export const defaultWipLabel = 'do-not-merge/work-in-progress'
+/** Prow's wip plugin pattern */
+export const defaultWipTitleRegexp = '(?i)^\\W?WIP\\W'
 export const defaultTideLabels = ['lgtm']
 /** the `tide.labels` default of a repository with OWNERS files, where the approve plugin manages `approved` */
 export const defaultOwnersTideLabels = ['lgtm', 'approved']
@@ -155,7 +168,7 @@ export const defaultOwnersTideLabels = ['lgtm', 'approved']
 export const defaultTideMissingLabels = ['do-not-merge/*', 'needs-rebase', 'hold']
 
 // top level keys of the new form other than `labels`
-const reservedKeys = ['require_matching_label', 'tide', 'hold', 'blunderbuss', 'approve', 'lgtm', 'sweep', 'authorization'] as const
+const reservedKeys = ['require_matching_label', 'tide', 'hold', 'wip', 'blunderbuss', 'approve', 'lgtm', 'sweep', 'authorization'] as const
 
 const authorizationPolicies = ['anyone', 'collaborators', 'members', 'trusted'] as const
 const reviewAuthorizationPolicies = ['members', 'trusted'] as const
@@ -381,7 +394,7 @@ function isNotFound(error: unknown): boolean {
  * Both forms share one file. Legacy documents are a flat map of label
  * sections, and one of those sections is commonly named `labels` (the /label
  * allowlist, a plain list). So: a top level `labels` that is a *mapping* marks
- * the new form, where `require_matching_label`, `tide`, `hold`, `blunderbuss`,
+ * the new form, where `require_matching_label`, `tide`, `hold`, `wip`, `blunderbuss`,
  * `approve`, `lgtm`, `sweep` and `authorization` may sit alongside it and the /label allowlist is the section `labels.labels`. A
  * document without `labels` that carries one of those reserved keys is also
  * the new form. Anything else is a legacy document and every key must be a
@@ -426,6 +439,9 @@ export function parseProwConfig(source: string, text: string): Partial<ProwConfi
   }
   if (loaded.hold !== undefined) {
     config.hold = normalizeHold(source, loaded.hold)
+  }
+  if (loaded.wip !== undefined) {
+    config.wip = normalizeWip(source, loaded.wip)
   }
   if (loaded.blunderbuss !== undefined) {
     config.blunderbuss = normalizeBlunderbuss(source, loaded.blunderbuss)
@@ -605,6 +621,47 @@ function normalizeHold(source: string, raw: unknown): HoldConfig {
   return stripUndefined({ label: raw.label as string | undefined })
 }
 
+function normalizeWip(source: string, raw: unknown): WipConfig {
+  if (!isMapping(raw)) {
+    throw new Error(`${source}: wip must be a mapping`)
+  }
+
+  if (raw.drafts !== undefined && typeof raw.drafts !== 'boolean') {
+    throw new Error(`${source}: wip.drafts must be a boolean`)
+  }
+  if (raw.label !== undefined && (typeof raw.label !== 'string' || raw.label === '')) {
+    throw new Error(`${source}: wip.label must be a non-empty string`)
+  }
+  if (raw.title_regexp !== undefined) {
+    if (typeof raw.title_regexp !== 'string' || raw.title_regexp === '') {
+      throw new Error(`${source}: wip.title_regexp must be a non-empty string`)
+    }
+    try {
+      compilePattern(raw.title_regexp)
+    }
+    catch (e) {
+      throw new Error(`${source}: wip.title_regexp does not compile: ${e}`)
+    }
+  }
+
+  return stripUndefined({
+    label: raw.label as string | undefined,
+    title_regexp: raw.title_regexp as string | undefined,
+    drafts: raw.drafts as boolean | undefined,
+  })
+}
+
+/**
+ * compilePattern compiles a Prow (Go RE2) style pattern: a leading `(?i)`,
+ * which JavaScript does not accept, becomes the `i` flag.
+ *
+ * @param pattern - the regular expression source
+ */
+export function compilePattern(pattern: string): RegExp {
+  const insensitive = pattern.startsWith('(?i)')
+  return new RegExp(insensitive ? pattern.slice('(?i)'.length) : pattern, insensitive ? 'i' : '')
+}
+
 function normalizeBlunderbuss(source: string, raw: unknown): BlunderbussConfig {
   if (!isMapping(raw)) {
     throw new Error(`${source}: blunderbuss must be a mapping`)
@@ -767,7 +824,7 @@ export function resolveSweepLookback(sweep: SweepConfig): number {
 
 /**
  * mergeProwConfig layers `over` on top of `base`: label sections replace per
- * key, require_matching_label rules concatenate, tide, hold, blunderbuss,
+ * key, require_matching_label rules concatenate, tide, hold, wip, blunderbuss,
  * approve, lgtm, sweep and authorization shallow-merge, except that
  * `authorization.users` is the union of both tiers.
  *
@@ -780,6 +837,7 @@ export function mergeProwConfig(base: Partial<ProwConfig>, over: Partial<ProwCon
     require_matching_label: [...(base.require_matching_label ?? []), ...(over.require_matching_label ?? [])],
     tide: { ...base.tide, ...over.tide },
     hold: { ...base.hold, ...over.hold },
+    wip: { ...base.wip, ...over.wip },
     blunderbuss: { ...base.blunderbuss, ...over.blunderbuss },
     approve: { ...base.approve, ...over.approve },
     lgtm: { ...base.lgtm, ...over.lgtm },
@@ -853,6 +911,16 @@ function toMergeMethod(input: string): MergeMethod {
  */
 export function resolveHoldLabel(hold: HoldConfig): string {
   return hold.label ?? defaultHoldLabel
+}
+
+/**
+ * resolveWipLabel returns the label the wip plugin maintains: `wip.label`,
+ * else Prow's `do-not-merge/work-in-progress`.
+ *
+ * @param wip - the merged wip section
+ */
+export function resolveWipLabel(wip: WipConfig): string {
+  return wip.label ?? defaultWipLabel
 }
 
 /**

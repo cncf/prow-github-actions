@@ -11,6 +11,7 @@ import { lgtmSettings } from '../plugins/lgtmBinding'
 import { applyOwnersLabels } from '../plugins/ownersLabel'
 import { enforceRequiredLabels } from '../plugins/requireMatchingLabel'
 import { evaluateMerge, loadTide, successfulResults } from '../plugins/tide'
+import { syncWipLabel } from '../plugins/wip'
 import { loadProwConfig, resolveSweepLookback } from '../utils/config'
 import { newOctokitFromInputs } from '../utils/octokit'
 import { branchHasOwners } from '../utils/owners'
@@ -39,7 +40,7 @@ const pageSize = 100
  * sweep is the scheduled job of the `pull_request` install mode: for every
  * open pull request updated within `sweep.lookback` it does what the
  * `pull_request` and `pull_request_review` handlers would have done with a
- * write token, in their order: the `require_matching_label` rules, the OWNERS
+ * write token, in their order: the work-in-progress label (`wip`), the `require_matching_label` rules, the OWNERS
  * labels, blunderbuss on a fresh pull request nobody reviews yet, the
  * approval, the pending runs of a pull request labeled `ok-to-test`, then the merge path (lgtm binding, mergeability, merge). Each
  * pull request is evaluated sequentially, a few pull requests at a time; a
@@ -149,6 +150,12 @@ async function sweepPullRequest(octokit: Octokit, context: Context, pr: PullsLis
     ['approve', () => evaluateApproval(octokit, context, pr.number)],
   ]
   const steps: Step[] = [
+    ['wip', () => syncWipLabel(octokit, context, {
+      issueNumber: pr.number,
+      title: pr.title,
+      isDraft: pr.draft === true,
+      labels: (pr.labels ?? []).map(label => label.name),
+    })],
     ['require-matching-label', () => enforceRequiredLabels(octokit, context, { issueNumber: pr.number, isPullRequest: true })],
     ...(hasOwners ? ownersSteps : []),
     ['ok-to-test', () => approveIfTrusted(octokit, context, pr)],

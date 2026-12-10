@@ -23,7 +23,7 @@ describe('dist/index.js workflow_dispatch label-sync job failure arms', () => {
 
   const orgConfig = { ...structuredClone(labelFileContents), content: Buffer.from('labels:\n  kind:\n    - name: bug\n      description: Something is not working\n').toString('base64') }
 
-  const builtins = ['approved', 'do-not-merge/hold', 'good first issue', 'help wanted', 'hold', 'lgtm', 'lifecycle/frozen', 'lifecycle/rotten', 'lifecycle/stale', 'ok-to-test', 'stage/alpha', 'stage/beta', 'stage/stable', 'status/approved-for-milestone', 'status/in-progress', 'status/in-review']
+  const builtins = ['approved', 'do-not-merge/hold', 'do-not-merge/work-in-progress', 'good first issue', 'help wanted', 'hold', 'lgtm', 'lifecycle/frozen', 'lifecycle/rotten', 'lifecycle/stale', 'ok-to-test', 'stage/alpha', 'stage/beta', 'stage/stable', 'status/approved-for-milestone', 'status/in-progress', 'status/in-review']
 
   it('refused creates are each recorded, the description-only drift is still patched, and the run fails once naming every refused label', async () => {
     gh.route('GET', '/repos/Codertocat/.project/contents/prow.yaml', { status: 200, body: orgConfig })

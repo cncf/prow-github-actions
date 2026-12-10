@@ -97,7 +97,8 @@ describe('sweep with blunderbuss.delay and ignore_drafts off', () => {
         requested.push(Number(params.number))
         return json({}, 201)
       }),
-      utils.repoHasLabels(['approved', 'lgtm']),
+      utils.repoHasLabels(['approved', 'do-not-merge/work-in-progress', 'lgtm']),
+      http.post(`${repo}/issues/:number/labels`, utils.mockResponse(200, [])),
     )
   })
 
