@@ -37,7 +37,8 @@ export interface WebhookPayload {
     [key: string]: any
   }
   comment?: {
-    id: number
+    // absent when the command came from the body of an issue or pull request, which is not a comment to react on
+    id?: number
     [key: string]: any
   }
 }

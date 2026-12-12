@@ -9,12 +9,24 @@ exits 0 without calling the API.
 Event | Input | Does
 --- | --- | ---
 `issue_comment` | `prow-commands` | On `created`, runs the [`/commands`](./commands.md) found in the comment (an `edited` or `deleted` comment is logged and skipped, so editing an old comment never runs a command); when one that writes labels ran, re-applies the [`require_matching_label`](./configuration.md#require_matching_label) rules and, on an open PR, runs [`tide`](./automatic-merging.md#event-driven-merging) ([why](#the-bots-writes-fire-no-events)).
-`issues` | — | `opened`, `reopened`, `labeled`, `unlabeled`: applies the [`require_matching_label`](./configuration.md#require_matching_label) rules. Other activity types are logged and skipped.
-`pull_request` | `jobs` | Same `require_matching_label` handling on the PR's labels; [`owners-label`](./labeling.md#labels-from-owners-files) on `opened`, `reopened`, `synchronize`; [`blunderbuss`](./configuration.md#blunderbuss) on `opened` and `ready_for_review`; [`lgtm`](./automatic-merging.md#lgtm-is-bound-to-a-commit) binds a `labeled` `lgtm` by a human to the head; [`approve`](./commands.md#approve) on `opened`, `reopened`, `synchronize`, `ready_for_review` and on `labeled`/`unlabeled` of `approved`; [`ok-to-test`](./commands.md#trigger) approves the pending runs of a labeled PR on `synchronize`, `reopened`; [`tide`](./automatic-merging.md#event-driven-merging) on `labeled`, `unlabeled`, `reopened`, `ready_for_review`, `edited`; then the [PR jobs](./pr-jobs.md); `lgtm` acts on `synchronize` only. `jobs` may be empty.
+`issues` | — | On `opened`, the body of the issue runs the [`/commands`](./commands.md) it carries, as a comment by its author, before anything else ([why](#commands-in-the-body)). `opened`, `reopened`, `labeled`, `unlabeled`: applies the [`require_matching_label`](./configuration.md#require_matching_label) rules. Other activity types are logged and skipped.
+`pull_request` | `jobs` | On `opened`, the body of the pull request runs the [`/commands`](./commands.md) it carries, as a comment by its author, before the plugins and the merge gate ([why](#commands-in-the-body)). Same `require_matching_label` handling on the PR's labels; [`owners-label`](./labeling.md#labels-from-owners-files) on `opened`, `reopened`, `synchronize`; [`blunderbuss`](./configuration.md#blunderbuss) on `opened` and `ready_for_review`; [`lgtm`](./automatic-merging.md#lgtm-is-bound-to-a-commit) binds a `labeled` `lgtm` by a human to the head; [`approve`](./commands.md#approve) on `opened`, `reopened`, `synchronize`, `ready_for_review` and on `labeled`/`unlabeled` of `approved`; [`ok-to-test`](./commands.md#trigger) approves the pending runs of a labeled PR on `synchronize`, `reopened`; [`tide`](./automatic-merging.md#event-driven-merging) on `labeled`, `unlabeled`, `reopened`, `ready_for_review`, `edited`; then the [PR jobs](./pr-jobs.md); `lgtm` acts on `synchronize` only. `jobs` may be empty.
 `pull_request_target` | `jobs` | Same as `pull_request` with a write token on fork PRs. Read the [safety rule](./pr-jobs.md#pull_request_target) first. The `enqueued` and `dequeued` activity types (merge queue) exist and are not handled yet.
 `pull_request_review` | — | `submitted`, `dismissed`: [`approve`](./commands.md#approve) re-evaluates the approval (an `APPROVED` review adds an approver, `CHANGES_REQUESTED` removes one) on repositories with OWNERS files, then [`tide`](./automatic-merging.md#event-driven-merging) evaluates the reviewed PR (a review can also satisfy branch protection; it is not `lgtm`). On a fork PR the token is read-only ([below](#fork-pull-requests-under-pull_request)).
 `check_suite`, `status` | — | `completed` / `success`: [`tide`](./automatic-merging.md#event-driven-merging) evaluates every open PR whose head is the commit. `status` is the legacy commit status API.
 `schedule`, `workflow_dispatch`, `push` | `jobs` | Runs the [jobs](./cron-jobs.md) (`lgtm` merger, `sweep`, `label-sync`).
+
+## Commands in the body
+
+A command written in the body of a newly opened issue or pull request runs exactly as it would in a
+comment by the same author: the same parser, the same `prow-commands` list, the same authorization.
+It runs before the plugins, so an issue opened with `/kind feature` never gets `needs-kind` or the
+reminder comment, and a pull request opened with `/hold` is held before the merge gate reads the
+labels. Only `opened` runs a body: `edited` and `reopened` never do. Text inside an HTML comment
+(`<!-- /kind feature -->`) is not a command, so a template can list the available commands as a
+hint. The events are the ones the [recommended triggers](#recommended-triggers) already subscribe
+to; a pull request from a fork needs [`pull_request_target`](#fork-pull-requests-under-pull_request)
+for its body, because the [`sweep`](./cron-jobs.md#sweep) job does not replay a body.
 
 ## Which events each feature needs
 
@@ -25,7 +37,7 @@ with `pull_request` in place of `pull_request_target` plus the `sweep` on `sched
 
 Feature | Events
 --- | ---
-[`/commands`](./commands.md) | `issue_comment` `[created]`
+[`/commands`](./commands.md) | `issue_comment` `[created]`; `issues` and `pull_request` `[opened]` for the body ([below](#commands-in-the-body))
 [`/retest`, `/test`, `/ok-to-test`](./commands.md#trigger) | `issue_comment` `[created]`, with `actions: write`
 `ok-to-test` auto-approval on new commits | `pull_request` `[synchronize, reopened]` under a write token (`pull_request_target`, or a same-repository PR), otherwise the [`sweep`](./cron-jobs.md#sweep) on `schedule`
 [`require_matching_label`](./configuration.md#require_matching_label) | `issues` and `pull_request` `[opened, reopened, labeled, unlabeled]`

@@ -93,6 +93,7 @@ const fenceLine = /^ {0,3}(`{3,}(?!`)|~{3,}(?!~))(.*)$/
 /**
  * commandLines returns the lines of the body that can carry a command:
  * everything except Markdown code (fenced ``` / ~~~ blocks and indented code)
+ * and HTML comments, whose text the rendered body does not show
  *
  * @param body - the full body of the comment
  */
@@ -102,7 +103,7 @@ export function commandLines(body: string): string[] {
   let inIndentedCode = false
   let afterBlockBoundary = true
 
-  for (const line of splitLines(body)) {
+  for (const line of splitLines(stripHtmlComments(body))) {
     if (fence) {
       if (closesFence(line, fence)) {
         fence = undefined
@@ -136,6 +137,19 @@ export function commandLines(body: string): string[] {
   }
 
   return visible
+}
+
+/**
+ * stripHtmlComments blanks out every complete `<!-- -->` comment while keeping
+ * its line breaks, so a template that lists the commands as a hint
+ * (`<!-- /kind feature -->`) executes none of them and a comment that spans
+ * several lines hides only its own lines. An opener without its closer stays
+ * literal text, as CommonMark reads it.
+ *
+ * @param body - the full body of the comment
+ */
+function stripHtmlComments(body: string): string {
+  return body.replace(/<!--[\s\S]*?-->/g, comment => comment.replace(/[^\n]/g, ''))
 }
 
 function fenceOpener(line: string): Fence | undefined {
