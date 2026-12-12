@@ -6,6 +6,7 @@ import { okToTestLabel } from '../src/issueComment/trigger'
 import { fixedLabelCommands } from '../src/labels/fixed'
 import { legacyHoldLabel } from '../src/labels/hold'
 import { isProtectedLabel, labelCommandName, prefixedLabelCommands } from '../src/labels/prefixed'
+import { dcoNoLabel, dcoYesLabel } from '../src/plugins/dco'
 import { defaultHoldLabel } from '../src/utils/config'
 import { builtinLabelDefaults } from '../src/utils/labelCatalog'
 import { treeRoot } from './treeRoot'
@@ -107,8 +108,8 @@ describe(`${docPath} built-in labels table agrees with src/utils/labelCatalog.ts
   const rows = table('Label | Applied by | Meaning')
   const labels = rows.flatMap(([label]) => codes(label))
 
-  it('names lgtm, approved, the hold labels, the help labels and ok-to-test', () => {
-    const expected = ['lgtm', 'approved', defaultHoldLabel, 'hold.label', legacyHoldLabel, ...fixedLabelCommands.flatMap(cmd => cmd.add), okToTestLabel]
+  it('names lgtm, approved, the hold labels, the help labels, ok-to-test and the dco labels', () => {
+    const expected = ['lgtm', 'approved', defaultHoldLabel, 'hold.label', legacyHoldLabel, ...fixedLabelCommands.flatMap(cmd => cmd.add), okToTestLabel, dcoYesLabel, dcoNoLabel]
     expect(sorted(labels)).toEqual(sorted([...new Set(expected)]))
   })
 
@@ -123,6 +124,8 @@ describe(`${docPath} built-in labels table agrees with src/utils/labelCatalog.ts
     expect(appliedBy.get('lgtm')).toBe('`/lgtm`')
     expect(appliedBy.get(defaultHoldLabel)).toBe('`/hold`')
     expect(appliedBy.get(okToTestLabel)).toBe('`/ok-to-test`')
+    expect(appliedBy.get(dcoYesLabel)).toBe('the [DCO check](./configuration.md#dco)')
+    expect(appliedBy.get(dcoNoLabel)).toBe('the [DCO check](./configuration.md#dco)')
     expect(codes(appliedBy.get('help wanted')!)).toEqual(fixedLabelCommands.map(cmd => cmd.command))
   })
 })

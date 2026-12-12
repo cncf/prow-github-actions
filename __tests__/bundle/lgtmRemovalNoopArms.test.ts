@@ -55,7 +55,7 @@ describe('dist/index.js lgtm removal without a binding', () => {
       expect(result.errors).toEqual([])
       expect(gh.requestsMatching('DELETE', /./)).toEqual([])
       // the registered handlers read the pull request and probe its base; the lgtm job then reads the labels
-      expect(calls()).toEqual([...ownersReads, ownersProbe, labelsRead])
+      expect(calls()).toEqual([...ownersReads, ownersProbe, ...configReads(), labelsRead])
     })
   })
 

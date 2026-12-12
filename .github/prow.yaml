@@ -43,3 +43,7 @@ require_matching_label:
 # the lgtm merger's gate; labels and missing_labels take the defaults
 tide:
   merge_method: squash
+
+# every commit of a pull request needs a Signed-off-by trailer; docs/contributing.md says so
+dco:
+  contributing_path: docs/contributing.md

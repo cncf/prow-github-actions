@@ -9,6 +9,7 @@ import { addPrefixedLabels, dynamicPrefixedCommand, labelCommandName, prefixedLa
 import { remove } from '../labels/remove'
 import { platform } from '../platform'
 import { autoCc } from '../plugins/blunderbuss'
+import { checkDcoOnComment } from '../plugins/dco'
 import { checkRequiredLabels } from '../plugins/requireMatchingLabel'
 import { tideOnComment } from '../plugins/tide'
 import { hasCommand } from '../utils/command'
@@ -44,6 +45,7 @@ const handlers: Record<string, (context: Context) => Promise<void>> = {
   '/meow': context => meow(context),
   '/label-sync': context => labelSyncCommand(context),
   '/check-required-labels': context => checkRequiredLabels(context),
+  '/check-dco': context => checkDcoOnComment(context),
   '/auto-cc': context => autoCc(context),
   '/retest': context => retest(context),
   '/test': context => test(context),
@@ -70,7 +72,7 @@ function isDynamicLabelCommand(command: string): boolean {
 }
 
 // only a command that may have written a label needs the post-command sweep; the rest stay free of extra calls
-const labelWritingHandlers = new Set(['/lgtm', '/approve', '/hold', '/remove', '/ok-to-test'])
+const labelWritingHandlers = new Set(['/lgtm', '/approve', '/hold', '/remove', '/ok-to-test', '/check-dco'])
 
 function changesLabels(command: string): boolean {
   return labelWritingHandlers.has(command)

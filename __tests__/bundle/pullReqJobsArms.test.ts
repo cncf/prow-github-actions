@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import pullReqOpenedEvent from '../fixtures/pullReq/pullReqOpenedEvent.json'
 import { start } from './fakeGithub'
-import { helpersFor, ownersProbe, ownersReads, repo, token } from './helpers'
+import { configReads, helpersFor, ownersProbe, ownersReads, repo, token } from './helpers'
 import { runBundle } from './runBundle'
 
 vi.setConfig({ testTimeout: 30_000 })
@@ -40,7 +40,7 @@ describe('dist/index.js pull_request jobs input', () => {
     expect(result.errors).toHaveLength(1)
     expect(result.errors[0]).toContain('could not execute frobnicate')
     // owners-label and approve's probe still run; the unknown job reads nothing
-    expect(calls()).toEqual([...ownersReads, ownersProbe])
+    expect(calls()).toEqual([...ownersReads, ownersProbe, ...configReads()])
   })
 
   it('lgtm job: a failed labels read fails the run and removes nothing', async () => {
@@ -51,6 +51,6 @@ describe('dist/index.js pull_request jobs input', () => {
     expect(result.status, result.stdout).toBe(1)
     expect(result.errors).toHaveLength(1)
     expect(result.errors[0]).toContain('TypeError: error handling pull request: Error: could not get labels from issue')
-    expect(calls()).toEqual([...ownersReads, ownersProbe, `GET ${repo}/issues/1`])
+    expect(calls()).toEqual([...ownersReads, ownersProbe, ...configReads(), `GET ${repo}/issues/1`])
   })
 })

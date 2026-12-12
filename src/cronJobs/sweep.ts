@@ -7,6 +7,7 @@ import { approvePendingRuns, okToTestLabel } from '../issueComment/trigger'
 import { platform } from '../platform'
 import { evaluateApproval } from '../plugins/approve'
 import { blunderbussSettings, requestOwnersReviewers } from '../plugins/blunderbuss'
+import { checkDco } from '../plugins/dco'
 import { lgtmSettings } from '../plugins/lgtmBinding'
 import { applyOwnersLabels } from '../plugins/ownersLabel'
 import { enforceRequiredLabels } from '../plugins/requireMatchingLabel'
@@ -152,6 +153,7 @@ async function sweepPullRequest(octokit: Octokit, context: Context, pr: PullsLis
     ['require-matching-label', () => enforceRequiredLabels(octokit, context, { issueNumber: pr.number, isPullRequest: true })],
     ...(hasOwners ? ownersSteps : []),
     ['ok-to-test', () => approveIfTrusted(octokit, context, pr)],
+    ['dco', () => checkDco(octokit, context, pr.number, plugins.config, pr.head.sha)],
     ['tide', async () => {
       const verdict = await evaluateMerge(octokit, context, pr.number, tide, plugins.lgtm, { once: true })
       if (verdict.result === 'failed') {

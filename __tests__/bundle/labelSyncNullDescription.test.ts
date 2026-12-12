@@ -41,7 +41,7 @@ describe('dist/index.js label-sync with a null label description', () => {
     ].join('\n')).toString('base64'),
   }
 
-  const builtins = ['approved', 'do-not-merge/hold', 'good first issue', 'help wanted', 'hold', 'lgtm', 'lifecycle/frozen', 'lifecycle/rotten', 'lifecycle/stale', 'ok-to-test', 'stage/alpha', 'stage/beta', 'stage/stable', 'status/approved-for-milestone', 'status/in-progress', 'status/in-review']
+  const builtins = ['approved', 'dco-signoff: no', 'dco-signoff: yes', 'do-not-merge/hold', 'good first issue', 'help wanted', 'hold', 'lgtm', 'lifecycle/frozen', 'lifecycle/rotten', 'lifecycle/stale', 'ok-to-test', 'stage/alpha', 'stage/beta', 'stage/stable', 'status/approved-for-milestone', 'status/in-progress', 'status/in-review']
 
   it('patches a configured description onto a label the api lists with description null, and counts a null one whose configured description is empty as unchanged', async () => {
     gh.route('GET', '/repos/Codertocat/.project/contents/prow.yaml', { status: 200, body: orgConfig })

@@ -534,7 +534,7 @@ export async function loadTide(octokit: Octokit, context: Context, base?: string
   if (config.tide.labels === undefined) {
     hasOwners = base === undefined ? await repoHasOwners(octokit, context) : await branchHasOwners(octokit, context, base)
   }
-  return resolveTide(config.tide, platform().inputs.get('merge-method', { required: false }), { hasOwners })
+  return resolveTide(config.tide, platform().inputs.get('merge-method', { required: false }), { hasOwners, dcoConfigured: config.dco !== undefined })
 }
 
 async function evaluate(

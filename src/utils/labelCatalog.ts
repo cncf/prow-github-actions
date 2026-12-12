@@ -3,6 +3,7 @@ import type { LabelValue, ProwConfig } from './config'
 import { okToTestLabel } from '../issueComment/trigger'
 import { legacyHoldLabel } from '../labels/hold'
 import { prefixedLabelCommands, sectionFor } from '../labels/prefixed'
+import { dcoNoLabel, dcoYesLabel } from '../plugins/dco'
 import { resolveHoldLabel } from './config'
 
 /**
@@ -18,6 +19,8 @@ export const builtinLabelDefaults: Record<string, Omit<LabelValue, 'name'>> = {
   'help wanted': { color: '006b75', description: 'Denotes an issue that needs help from a contributor. Must meet "help wanted" guidelines.' },
   'good first issue': { color: '7057ff', description: 'Denotes an issue ready for a new contributor, according to the "help wanted" guidelines.' },
   'ok-to-test': { color: '15dd18', description: 'Indicates a non-member PR verified by an org member that is safe to test.' },
+  'dco-signoff: yes': { color: '0e8a16', description: 'Indicates that all commits in a PR have a DCO sign-off.' },
+  'dco-signoff: no': { color: 'e11d21', description: 'Indicates that at least one commit in a PR is missing a DCO sign-off.' },
   'lifecycle/frozen': { color: 'd3e2f0', description: 'Indicates that an issue or PR should not be auto-closed due to staleness.' },
   'lifecycle/stale': { color: '795548', description: 'Denotes an issue or PR has remained open with no activity and has become stale.' },
   'lifecycle/rotten': { color: '604460', description: 'Denotes an issue or PR that has aged beyond stale and will be auto-closed.' },
@@ -54,7 +57,7 @@ export function desiredLabels(config: ProwConfig): LabelValue[] {
   }
 
   const holdLabels = [resolveHoldLabel(config.hold), legacyHoldLabel]
-  for (const name of ['lgtm', 'approved', ...holdLabels, 'help wanted', 'good first issue', okToTestLabel]) {
+  for (const name of ['lgtm', 'approved', ...holdLabels, 'help wanted', 'good first issue', okToTestLabel, dcoYesLabel, dcoNoLabel]) {
     labels.push({ name })
   }
   for (const rule of config.require_matching_label) {
