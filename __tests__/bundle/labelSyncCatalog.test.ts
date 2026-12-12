@@ -32,6 +32,8 @@ describe('dist/index.js label-sync catalog', () => {
 
   const builtins = [
     'approved',
+    'dco-signoff: no',
+    'dco-signoff: yes',
     'do-not-merge/hold',
     'good first issue',
     'help wanted',

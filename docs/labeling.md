@@ -96,7 +96,8 @@ the issue or PR will be labeled with `documentation` as written, with no prefix.
 Values are split on spaces, so label names containing spaces cannot be listed here.
 `lgtm`, `hold`, `approved`, `do-not-merge/*` and a configured `hold.label` are always
 refused by `/label` and `/remove-label`, even when listed here; use `/lgtm`, `/hold` and
-`/approve` instead.
+`/approve` instead. `dco-signoff: yes` and `dco-signoff: no` are refused too: the
+[DCO check](./configuration.md#dco) owns them.
 
 ## Lifecycle, stage and status labels
 
@@ -152,6 +153,8 @@ Label | Applied by | Meaning
 `do-not-merge/hold` (or `hold.label`), legacy `hold` | `/hold` | blocks the merge
 `help wanted`, `good first issue` | `/help`, `/good-first-issue` | see above
 `ok-to-test` | `/ok-to-test` | a maintainer trusts the pull request: its GitHub Actions runs held for approval are approved, now and on every later push ([trigger](./commands.md#trigger)). Remove it by hand to stop that
+`dco-signoff: yes` | the [DCO check](./configuration.md#dco) | every commit of the pull request carries a sign-off
+`dco-signoff: no` | the [DCO check](./configuration.md#dco) | at least one commit lacks a sign-off; blocks the merge
 
 ## Removing labels
 

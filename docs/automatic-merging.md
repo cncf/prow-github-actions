@@ -330,7 +330,17 @@ Key | Default | Rule
 `merge_queue` | `auto` | `off` never enqueues; see [merge queues](#merge-queues)
 
 A configured list **replaces** the default list, it does not extend it: `missing_labels: [needs-rebase]`
-lets a PR with `do-not-merge/hold` merge. Label names compare case-insensitively; `*` matches any run of
+lets a PR with `do-not-merge/hold` merge. The `dco-signoff: no` entry is added to the default
+list only, so a repository that writes its own list and enables [`dco`](./configuration.md#dco)
+adds it there too.
+
+## The DCO check
+
+When the [`dco` section](./configuration.md#dco) is configured, every pull request on `opened`,
+`reopened` and `synchronize` (and the [`sweep` job](./cron-jobs.md#sweep) for fork pull requests)
+runs the DCO check, as does the [`/check-dco`](./commands.md) command. The handler reads the
+commits of the pull request, skips merge commits, and looks for a `Signed-off-by: Name <email>`
+line in each remaining message. Label names compare case-insensitively; `*` matches any run of
 characters, `/` included, so `do-not-merge/*` covers the whole family while a bare `do-not-merge` matches
 only that exact label.
 

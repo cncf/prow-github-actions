@@ -92,6 +92,19 @@ export interface LgtmConfig {
   bind_to_commit?: boolean
 }
 
+export interface DcoConfig {
+  /** commits authored by members of `trusted_org` are not checked; default false */
+  skip_dco_check_for_members?: boolean
+  /** commits authored by repository collaborators are not checked; default false */
+  skip_dco_check_for_collaborators?: boolean
+  /** organization whose members are trusted, defaults to the repository's owner */
+  trusted_org?: string
+  /** apps whose commits are not checked, ex: dependabot */
+  trusted_apps?: string[]
+  /** where the failure comment links to; default `CONTRIBUTING.md` */
+  contributing_path?: string
+}
+
 export interface SweepConfig {
   /** how far back `updated_at` may be for a pull request to be evaluated by the `sweep` job, ex: `1h`; default 1h, capped at 24h */
   lookback?: string
@@ -137,6 +150,8 @@ export interface ProwConfig {
   blunderbuss: BlunderbussConfig
   approve: ApproveConfig
   lgtm: LgtmConfig
+  /** absent unless some tier declares the section: the DCO check is opt-in */
+  dco?: DcoConfig
   sweep: SweepConfig
   authorization: AuthorizationConfig
   /** every file that contributed, lowest precedence first, as `owner/repo:path` or a url */
@@ -155,7 +170,7 @@ export const defaultOwnersTideLabels = ['lgtm', 'approved']
 export const defaultTideMissingLabels = ['do-not-merge/*', 'needs-rebase', 'hold']
 
 // top level keys of the new form other than `labels`
-const reservedKeys = ['require_matching_label', 'tide', 'hold', 'blunderbuss', 'approve', 'lgtm', 'sweep', 'authorization'] as const
+const reservedKeys = ['require_matching_label', 'tide', 'hold', 'blunderbuss', 'approve', 'lgtm', 'dco', 'sweep', 'authorization'] as const
 
 const authorizationPolicies = ['anyone', 'collaborators', 'members', 'trusted'] as const
 const reviewAuthorizationPolicies = ['members', 'trusted'] as const
@@ -436,6 +451,9 @@ export function parseProwConfig(source: string, text: string): Partial<ProwConfi
   if (loaded.lgtm !== undefined) {
     config.lgtm = normalizeLgtm(source, loaded.lgtm)
   }
+  if (loaded.dco !== undefined) {
+    config.dco = normalizeDco(source, loaded.dco)
+  }
   if (loaded.sweep !== undefined) {
     config.sweep = normalizeSweep(source, loaded.sweep)
   }
@@ -684,6 +702,37 @@ function normalizeLgtm(source: string, raw: unknown): LgtmConfig {
   return stripUndefined({ bind_to_commit: raw.bind_to_commit as boolean | undefined })
 }
 
+function normalizeDco(source: string, raw: unknown): DcoConfig {
+  if (!isMapping(raw)) {
+    throw new Error(`${source}: dco must be a mapping`)
+  }
+
+  for (const field of ['skip_dco_check_for_members', 'skip_dco_check_for_collaborators'] as const) {
+    if (raw[field] !== undefined && typeof raw[field] !== 'boolean') {
+      throw new Error(`${source}: dco.${field} must be a boolean`)
+    }
+  }
+
+  if (raw.trusted_org !== undefined && typeof raw.trusted_org !== 'string') {
+    throw new Error(`${source}: dco.trusted_org must be a string`)
+  }
+  if (raw.contributing_path !== undefined && (typeof raw.contributing_path !== 'string' || raw.contributing_path === '')) {
+    throw new Error(`${source}: dco.contributing_path must be a non-empty string`)
+  }
+
+  if (raw.trusted_apps !== undefined && !isLabelList(raw.trusted_apps)) {
+    throw new Error(`${source}: dco.trusted_apps must be a list of app names`)
+  }
+
+  return stripUndefined({
+    skip_dco_check_for_members: raw.skip_dco_check_for_members as boolean | undefined,
+    skip_dco_check_for_collaborators: raw.skip_dco_check_for_collaborators as boolean | undefined,
+    trusted_org: raw.trusted_org as string | undefined,
+    trusted_apps: raw.trusted_apps as string[] | undefined,
+    contributing_path: raw.contributing_path as string | undefined,
+  })
+}
+
 function normalizeSweep(source: string, raw: unknown): SweepConfig {
   if (!isMapping(raw)) {
     throw new Error(`${source}: sweep must be a mapping`)
@@ -783,6 +832,8 @@ export function mergeProwConfig(base: Partial<ProwConfig>, over: Partial<ProwCon
     blunderbuss: { ...base.blunderbuss, ...over.blunderbuss },
     approve: { ...base.approve, ...over.approve },
     lgtm: { ...base.lgtm, ...over.lgtm },
+    // omitted when no tier declares it, so that `dco` stays opt-in
+    ...(base.dco === undefined && over.dco === undefined ? {} : { dco: { ...base.dco, ...over.dco } }),
     sweep: { ...base.sweep, ...over.sweep },
     authorization: mergeAuthorization(base.authorization, over.authorization),
   }
@@ -810,6 +861,8 @@ function mergeAuthorization(base: AuthorizationConfig = {}, over: AuthorizationC
 export interface ResolveTideOptions {
   /** the repository has OWNERS files, so the default gate also requires `approved` */
   hasOwners?: boolean
+  /** the `dco` section is configured, so the default gate also blocks `dco-signoff: no` */
+  dcoConfigured?: boolean
 }
 
 /**
@@ -827,7 +880,7 @@ export interface ResolveTideOptions {
 export function resolveTide(tide: TideConfig, inputMergeMethod = '', options: ResolveTideOptions = {}): ResolvedTide {
   return {
     labels: tide.labels ?? (options.hasOwners === true ? defaultOwnersTideLabels : defaultTideLabels),
-    missing_labels: tide.missing_labels ?? defaultTideMissingLabels,
+    missing_labels: tide.missing_labels ?? (options.dcoConfigured === true ? [...defaultTideMissingLabels, 'dco-signoff: no'] : defaultTideMissingLabels),
     merge_method: tide.merge_method ?? toMergeMethod(inputMergeMethod),
     merge_on_events: tide.merge_on_events ?? true,
     merge_queue: tide.merge_queue ?? 'auto',

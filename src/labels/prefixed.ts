@@ -37,7 +37,7 @@ export const prefixedLabelCommands: PrefixedLabelCommand[] = [
 export const labelCommandName = /^[a-z][a-z0-9-]*$/
 
 // labels with dedicated, authorization-gated commands; never reachable through /label
-const protectedLabels = ['lgtm', 'hold', 'approved']
+const protectedLabels = ['lgtm', 'hold', 'approved', 'dco-signoff: yes', 'dco-signoff: no']
 const protectedPrefixes = ['do-not-merge/']
 
 /**

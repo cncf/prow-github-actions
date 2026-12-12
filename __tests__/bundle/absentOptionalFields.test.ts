@@ -46,7 +46,7 @@ describe('dist/index.js optional REST fields served absent', () => {
     expect(result.status, result.stdout).toBe(0)
     expect(result.errors).toEqual([])
     expect(result.stdout).toContain(`trigger: #1 approved 1 run(s) on ${short}`)
-    expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([...ownersReads, ownersProbe, `GET ${repo}/actions/runs?head_sha=${head}&per_page=100`, `POST ${repo}/actions/runs/9/approve`])
+    expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([...ownersReads, ownersProbe, `GET ${repo}/actions/runs?head_sha=${head}&per_page=100`, `POST ${repo}/actions/runs/9/approve`, ...configReads()])
   })
 
   it('synchronize with only a nameless label object does not carry ok-to-test and reads no runs', async () => {
@@ -63,7 +63,7 @@ describe('dist/index.js optional REST fields served absent', () => {
     expect(result.errors).toEqual([])
     expect(result.stdout).toContain('::debug::trigger: the pull request does not carry ok-to-test')
     expect(gh.requestsMatching('GET', /\/actions\/runs/)).toEqual([])
-    expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([...ownersReads, ownersProbe])
+    expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([...ownersReads, ownersProbe, ...configReads()])
   })
 
   it('stripping a stale lgtm posts the notice when the only bot comment on the pull request has no body', async () => {

@@ -49,7 +49,7 @@ describe('dist/index.js: the default branch stands in when no base branch is in 
       expect(result.errors).toEqual([])
       expect(result.stdout).toContain('approve: the base branch has no OWNERS files')
       // owners-label's reads, then approve's probe of master (the payload's default branch); tide skips synchronize
-      expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([...ownersReads, ownersProbe])
+      expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([...ownersReads, ownersProbe, ...configReads()])
     })
 
     it('reads the default branch from repos.get when the payload names none, then probes that tree', async () => {
@@ -61,7 +61,7 @@ describe('dist/index.js: the default branch stands in when no base branch is in 
       expect(result.status, result.stdout).toBe(0)
       expect(result.errors).toEqual([])
       expect(result.stdout).toContain('approve: the base branch has no OWNERS files')
-      expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([...ownersReads, repoRead, `GET ${repo}/git/trees/trunk?recursive=true`])
+      expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([...ownersReads, repoRead, `GET ${repo}/git/trees/trunk?recursive=true`, ...configReads()])
     })
 
     it('fails the run when repos.get answers 500, probing no tree', async () => {
@@ -75,7 +75,7 @@ describe('dist/index.js: the default branch stands in when no base branch is in 
       expect(result.errors[0]).toContain('could not read the default branch')
       // owners-label still lists the tree at the base sha; approve probes no branch tree
       expect(gh.requestsMatching('GET', /\/git\/trees\/(?!basesha)/)).toEqual([])
-      expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([...ownersReads, repoRead])
+      expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([...ownersReads, repoRead, ...configReads()])
     })
   })
 

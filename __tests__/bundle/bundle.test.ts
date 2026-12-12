@@ -978,6 +978,7 @@ describe('dist/index.js', () => {
     expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([
       ...ownersReads,
       ownersProbe,
+      ...configReads(),
       `GET ${repo}/issues/1`,
       `DELETE ${repo}/issues/1/labels/lgtm`,
     ])
@@ -1001,6 +1002,7 @@ describe('dist/index.js', () => {
     expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([
       ...ownersReads,
       ownersProbe,
+      ...configReads(),
       `GET ${repo}/issues/1`,
       `DELETE ${repo}/issues/1/labels/lgtm`,
     ])
@@ -1073,6 +1075,7 @@ describe('dist/index.js', () => {
         labelsRead,
         `POST ${repo}/issues/1/labels`,
         ownersProbe,
+        ...configReads(),
       ])
     })
 
@@ -1127,7 +1130,7 @@ describe('dist/index.js', () => {
       expect(result.errors).toEqual([])
       expect(result.stdout).toContain(`trigger: #1 approved 1 run(s) on ${head.slice(0, 7)}`)
       // owners-label, approve's probe, then ok-to-test; tide skips synchronize
-      expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([...ownersReads, ownersProbe, `GET ${repo}/actions/runs?head_sha=${head}&per_page=100`, `POST ${repo}/actions/runs/9/approve`])
+      expect(gh.requests.map(r => `${r.method} ${r.path}`)).toEqual([...ownersReads, ownersProbe, `GET ${repo}/actions/runs?head_sha=${head}&per_page=100`, `POST ${repo}/actions/runs/9/approve`, ...configReads()])
     })
   })
 
@@ -2154,6 +2157,8 @@ describe('dist/index.js', () => {
     const orgConfig = yamlFile('labels:\n  kind:\n    - name: bug\n      color: d73a4a\n      description: Something is not working\n    - cleanup\n')
     const builtins = [
       'approved',
+      'dco-signoff: no',
+      'dco-signoff: yes',
       'do-not-merge/hold',
       'good first issue',
       'help wanted',
@@ -2228,6 +2233,7 @@ describe('dist/index.js', () => {
       const body = (comments[0].body as { body: string }).body
       expect(body).toMatch(/^label-sync: created 1, updated \d+, unchanged \d+\.\n/)
       expect(body).toContain('Created: `kind/cleanup`')
+      expect(body).toContain('`dco-signoff: yes`')
       expect(body).toContain('`kind/bug`')
     })
 

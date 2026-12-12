@@ -99,7 +99,7 @@ jobs:
     steps:
       - uses: cncf/prow-github-actions@v3.5.0
         with:
-          prow-commands: /assign /unassign /cc /uncc /approve /lgtm /hold /close /reopen /lock /retitle /milestone /remove /area /kind /priority /label /lifecycle /stage /status /help /good-first-issue /retest /test /ok-to-test /label-sync /meow
+          prow-commands: /assign /unassign /cc /uncc /approve /lgtm /hold /close /reopen /lock /retitle /milestone /remove /area /kind /priority /label /lifecycle /stage /status /help /good-first-issue /check-dco /retest /test /ok-to-test /label-sync /meow
           github-token: '${{ secrets.GITHUB_TOKEN }}'
 ```
 

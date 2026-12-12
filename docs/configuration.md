@@ -118,6 +118,14 @@ approve:
 lgtm:
   bind_to_commit: true
 
+# the DCO check; leaving the section out keeps it off
+dco:
+  skip_dco_check_for_members: false
+  skip_dco_check_for_collaborators: false
+  trusted_org: ''
+  trusted_apps: []
+  contributing_path: CONTRIBUTING.md
+
 # the sweep job evaluates the pull requests updated within this window; this is the default
 sweep:
   lookback: 1h
@@ -383,6 +391,22 @@ Field | Default | Meaning
 --- | --- | ---
 `bind_to_commit` | `true` | `/lgtm` (and a hand-applied `lgtm` label under `pull_request`/`pull_request_target`) records the PR's head commit as a `prow/lgtm` commit status, and every merge path merges only while the head still carries it; a stale `lgtm` is removed with a comment. Needs `statuses: write`. `false`: label-only semantics, no status is written or read ([automatic merging](./automatic-merging.md#lgtm-is-bound-to-a-commit))
 
+### `dco`
+
+The [DCO check](./automatic-merging.md#the-dco-check) reads the commits of every pull request
+and requires each one (merge commits excepted) to carry a `Signed-off-by: Name <email>` line.
+The section is opt-in: without it no handler runs and `/check-dco` does nothing. With it the
+handler maintains the `dco` commit status, the `dco-signoff: yes` / `dco-signoff: no` labels
+(created by `label-sync`), and one failure comment that lists the unsigned commits.
+
+Field | Default | Meaning
+--- | --- | ---
+`skip_dco_check_for_members` | `false` | commits authored by members of `trusted_org` are not checked
+`skip_dco_check_for_collaborators` | `false` | commits authored by repository collaborators are not checked
+`trusted_org` | `''` (the repository's owner) | the organization the member check reads
+`trusted_apps` | `[]` | logins or app slugs whose commits are not checked, ex: `dependabot` or `dependabot[bot]`; the `[bot]` suffix and the case are ignored
+`contributing_path` | `CONTRIBUTING.md` | the file the failure comment and the `dco` status link to, on the default branch; point it at `docs/contributing.md` when that is where the guide lives
+
 ### `sweep`
 
 Field | Default | Meaning
@@ -518,7 +542,7 @@ Key | Rule
 --- | ---
 `labels` | per section: a repository section replaces the organization section of the same name; other organization sections survive
 `require_matching_label` | lists concatenate, organization rules first
-`tide`, `hold`, `blunderbuss`, `approve`, `lgtm`, `sweep`, `authorization` | shallow merge; a repository field wins
+`tide`, `hold`, `blunderbuss`, `approve`, `lgtm`, `dco`, `sweep`, `authorization` | shallow merge; a repository field wins
 `authorization.users` | lists union, organization logins first, duplicates dropped case-insensitively
 
 ```yaml
