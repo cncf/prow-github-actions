@@ -1,6 +1,7 @@
 import type { Context } from '../utils/context'
 import type { EventHandler } from '../utils/events'
 
+import { handleBodyCommands } from '../issueComment/bodyCommands'
 import { okToTestOnPullRequest } from '../issueComment/trigger'
 import { platform } from '../platform'
 import { approveOnPullRequest } from '../plugins/approve'
@@ -17,7 +18,9 @@ export const pullRequestHandlers: EventHandler[] = [requireMatchingLabel, owners
 
 /**
  * This method handles any pull-request configuration for configured workflows:
- * the registered handlers and the `jobs` input. The `lgtm` job only acts on
+ * the registered handlers and the `jobs` input. The body of a newly opened
+ * pull request runs its commands as a comment by its author first, before the
+ * handlers that read the labels. The `lgtm` job only acts on
  * `synchronize` (new commits); every other activity type is logged and skipped.
  * An empty `jobs` input is not an error: the registered handlers still run.
  * A `pull_request` run for a fork pull request has a read-only token and
@@ -32,6 +35,8 @@ export async function handlePullReq(context: Context = platform().context()): Pr
 
   const action: string | undefined = context.payload.action
   const runConfig = platform().inputs.get('jobs', { required: false }).split(/\s+/).filter(command => command !== '').map(command => command.toLowerCase())
+
+  await handleBodyCommands(context)
 
   await runEventHandlers('pull_request', pullRequestHandlers, context)
 

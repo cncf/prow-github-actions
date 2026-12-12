@@ -114,18 +114,41 @@ export async function handleIssueComment(context: Context = platform().context()
     return
   }
 
-  const commandConfig = [...new Set(
-    platform().inputs.get('prow-commands', { required: false }).split(/\s+/).filter(command => command !== '').map(command => canonicalCommand(command.toLowerCase())),
-  )]
-  // GitHub allows an empty comment, whose body arrives as null
-  const commentBody: string = context.payload.comment?.body ?? ''
-
+  const commandConfig = configuredCommands()
   if (commandConfig.length === 0) {
     platform().fail(
       `please provide a list of space delimited commands / jobs to run. None found`,
     )
     return
   }
+
+  await dispatchCommands(context, commandConfig)
+}
+
+/**
+ * configuredCommands returns the `prow-commands` input as the canonical,
+ * de-duplicated list of commands the dispatch looks up
+ */
+export function configuredCommands(): string[] {
+  return [...new Set(
+    platform().inputs.get('prow-commands', { required: false }).split(/\s+/).filter(command => command !== '').map(command => canonicalCommand(command.toLowerCase())),
+  )]
+}
+
+/**
+ * dispatchCommands runs every configured command the body carries, then the
+ * follow-up the bot's own label writes owe: the require-matching-label rules
+ * and, on an open pull request, the merge evaluation.
+ * It reads the body from `payload.comment.body` and the commenter from
+ * `payload.comment.user`, so a caller whose command came from elsewhere
+ * passes a comment-shaped context (see bodyCommands).
+ *
+ * @param context - the github context, with the command's body and its author as the comment
+ * @param commandConfig - the commands to look for, from `prow-commands`
+ */
+export async function dispatchCommands(context: Context, commandConfig: string[]): Promise<void> {
+  // GitHub allows an empty comment, whose body arrives as null
+  const commentBody: string = context.payload.comment?.body ?? ''
 
   const results = await Promise.all(
     commandConfig.map(async (command): Promise<CommandResult> => {

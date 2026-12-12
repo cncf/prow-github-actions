@@ -5,6 +5,7 @@ These docs describe `main`; the latest release is `v3.5.0` ([releasing](./releas
 ## Command syntax
 
 - A command must start a line of the comment; leading whitespace is allowed. A command mentioned mid-sentence is ignored.
+- The **body of a newly opened issue or pull request** is read like a comment by its author: the same parser, the same `prow-commands` list and the same authorization (a command the author may not use in a comment is refused the same way). Only `opened` reads it: `edited` and `reopened` never run a body command, for the same reason an edited comment does not. Text inside an HTML comment (`<!-- /kind feature -->`) is not a command, so an [issue or pull request template](./examples.md) can list the available commands as a hint, and the labels a body command writes come before the [`require_matching_label`](./configuration.md#require_matching_label) rules look for them. A pull request from a fork needs [`pull_request_target`](./events.md#fork-pull-requests-under-pull_request) for this: the `sweep` job does not replay a body.
 - Commands and their keywords (`cancel`, `clear`, `not-planned`) are case-insensitive: `/LGTM cancel` works.
 - **Label values** are matched case-insensitively against the prow configuration ([configuration](./configuration.md), [labeling](./labeling.md)) and applied with the casing written in the file: `/kind Bug` adds `kind/bug`.
 - Commands inside Markdown code (fenced ``` / ~~~ blocks, indented code, inline `code`) and blockquotes are ignored.

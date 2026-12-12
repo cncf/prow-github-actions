@@ -43185,6 +43185,7 @@ const fenceLine = /^ {0,3}(`{3,}(?!`)|~{3,}(?!~))(.*)$/;
 /**
  * commandLines returns the lines of the body that can carry a command:
  * everything except Markdown code (fenced ``` / ~~~ blocks and indented code)
+ * and HTML comments, whose text the rendered body does not show
  *
  * @param body - the full body of the comment
  */
@@ -43193,7 +43194,7 @@ function commandLines(body) {
     let fence;
     let inIndentedCode = false;
     let afterBlockBoundary = true;
-    for (const line of splitLines(body)) {
+    for (const line of splitLines(stripHtmlComments(body))) {
         if (fence) {
             if (closesFence(line, fence)) {
                 fence = undefined;
@@ -43222,6 +43223,18 @@ function commandLines(body) {
         visible.push(line);
     }
     return visible;
+}
+/**
+ * stripHtmlComments blanks out every complete `<!-- -->` comment while keeping
+ * its line breaks, so a template that lists the commands as a hint
+ * (`<!-- /kind feature -->`) executes none of them and a comment that spans
+ * several lines hides only its own lines. An opener without its closer stays
+ * literal text, as CommonMark reads it.
+ *
+ * @param body - the full body of the comment
+ */
+function stripHtmlComments(body) {
+    return body.replace(/<!--[\s\S]*?-->/g, comment => comment.replace(/[^\n]/g, ''));
 }
 function fenceOpener(line) {
     const match = fenceLine.exec(line);
@@ -47359,13 +47372,34 @@ async function handleIssueComment(context = platform_platform().context()) {
         platform_platform().log.info(`issue_comment: ignoring the ${action} action; commands run only on created comments`);
         return;
     }
-    const commandConfig = [...new Set(platform_platform().inputs.get('prow-commands', { required: false }).split(/\s+/).filter(command => command !== '').map(command => canonicalCommand(command.toLowerCase())))];
-    // GitHub allows an empty comment, whose body arrives as null
-    const commentBody = context.payload.comment?.body ?? '';
+    const commandConfig = configuredCommands();
     if (commandConfig.length === 0) {
         platform_platform().fail(`please provide a list of space delimited commands / jobs to run. None found`);
         return;
     }
+    await dispatchCommands(context, commandConfig);
+}
+/**
+ * configuredCommands returns the `prow-commands` input as the canonical,
+ * de-duplicated list of commands the dispatch looks up
+ */
+function configuredCommands() {
+    return [...new Set(platform_platform().inputs.get('prow-commands', { required: false }).split(/\s+/).filter(command => command !== '').map(command => canonicalCommand(command.toLowerCase())))];
+}
+/**
+ * dispatchCommands runs every configured command the body carries, then the
+ * follow-up the bot's own label writes owe: the require-matching-label rules
+ * and, on an open pull request, the merge evaluation.
+ * It reads the body from `payload.comment.body` and the commenter from
+ * `payload.comment.user`, so a caller whose command came from elsewhere
+ * passes a comment-shaped context (see bodyCommands).
+ *
+ * @param context - the github context, with the command's body and its author as the comment
+ * @param commandConfig - the commands to look for, from `prow-commands`
+ */
+async function dispatchCommands(context, commandConfig) {
+    // GitHub allows an empty comment, whose body arrives as null
+    const commentBody = context.payload.comment?.body ?? '';
     const results = await Promise.all(commandConfig.map(async (command) => {
         if (!commandForms(command).some(form => hasCommand(form, commentBody))) {
             return 'unmatched';
@@ -47438,6 +47472,67 @@ function normalizeError(error) {
     return error instanceof Error ? error : new Error(String(error));
 }
 
+;// CONCATENATED MODULE: ./lib/issueComment/bodyCommands.js
+
+/**
+ * bodyCommandContext builds the comment-shaped view of the body of a newly
+ * opened issue or pull request: `comment.body` and `comment.user` carry the
+ * body and its author, so the command handlers read them unchanged, and
+ * `comment.id` is absent because the body is not a comment to react on.
+ *
+ * A `pull_request` payload carries no `issue`, so the pull request answers the
+ * handlers' `issue.number`, `issue.user` and `issue.state` reads, with
+ * `issue.pull_request` marking it as a pull request.
+ *
+ * @param context - the github context of the current action event
+ */
+function bodyCommandContext(context) {
+    const payload = context.payload;
+    // a command is never replayed or smuggled in after the fact: only `opened` runs the body
+    if (payload.action !== 'opened') {
+        return undefined;
+    }
+    const pull = payload.pull_request;
+    const subject = payload.issue ?? (pull === undefined ? undefined : { ...pull, pull_request: { url: pull.url } });
+    if (subject === undefined) {
+        return undefined;
+    }
+    return {
+        ...context,
+        payload: {
+            ...payload,
+            issue: subject,
+            comment: {
+                body: subject.body ?? '',
+                user: subject.user,
+                html_url: subject.html_url,
+            },
+        },
+    };
+}
+/**
+ * handleBodyCommands treats the body of a newly opened issue or pull request
+ * as a comment written by its author: the same parser, the same
+ * `prow-commands` list and the same authorization, with the author as the
+ * commenter, so a command the author may not use in a comment is refused the
+ * same way here.
+ * An empty `prow-commands` is not an error here, unlike on a comment: a
+ * workflow that only runs `jobs` is a normal layout.
+ *
+ * @param context - the github context of the current action event
+ */
+async function handleBodyCommands(context) {
+    const commandContext = bodyCommandContext(context);
+    if (commandContext === undefined) {
+        return;
+    }
+    const commands = configuredCommands();
+    if (commands.length === 0) {
+        return;
+    }
+    await dispatchCommands(commandContext, commands);
+}
+
 ;// CONCATENATED MODULE: ./lib/utils/events.js
 
 const readOnlyForkEvents = new Set(['pull_request', 'pull_request_review']);
@@ -47499,14 +47594,22 @@ async function runEventHandlers(event, handlers, context) {
 
 
 
+
 /** handlers that run on every `issues` event */
 const issueEventHandlers = [requireMatchingLabel];
 /**
  * Dispatches an `issues` event to the registered handlers.
+ * The body of a newly opened issue runs its commands as a comment by its
+ * author first, so a `/kind feature` in the body is applied before the
+ * `require_matching_label` rules look for it. A pull request also arrives as an
+ * `issues` event; its body is read once, by the `pull_request` handler.
  *
  * @param context - the github context of the current action event
  */
 async function handleIssues(context = platform_platform().context()) {
+    if (context.payload.issue?.pull_request === undefined) {
+        await handleBodyCommands(context);
+    }
     await runEventHandlers('issues', issueEventHandlers, context);
 }
 
@@ -47565,11 +47668,14 @@ async function onPrLgtm(context) {
 
 
 
+
 /** handlers that run on every `pull_request` / `pull_request_target` event, in this order, next to the `jobs` input; lgtm binds a hand-applied label and approve applies its label before tide reads them; ok-to-test approves the pending runs of a trusted pull request */
 const pullRequestHandlers = [requireMatchingLabel, ownersLabel, blunderbuss, lgtmOnPullRequest, approveOnPullRequest, okToTestOnPullRequest, tideOnPullRequest];
 /**
  * This method handles any pull-request configuration for configured workflows:
- * the registered handlers and the `jobs` input. The `lgtm` job only acts on
+ * the registered handlers and the `jobs` input. The body of a newly opened
+ * pull request runs its commands as a comment by its author first, before the
+ * handlers that read the labels. The `lgtm` job only acts on
  * `synchronize` (new commits); every other activity type is logged and skipped.
  * An empty `jobs` input is not an error: the registered handlers still run.
  * A `pull_request` run for a fork pull request has a read-only token and
@@ -47583,6 +47689,7 @@ async function handlePullReq(context = platform_platform().context()) {
     }
     const action = context.payload.action;
     const runConfig = platform_platform().inputs.get('jobs', { required: false }).split(/\s+/).filter(command => command !== '').map(command => command.toLowerCase());
+    await handleBodyCommands(context);
     await runEventHandlers('pull_request', pullRequestHandlers, context);
     if (runConfig.length === 0) {
         return;
