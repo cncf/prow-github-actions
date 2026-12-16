@@ -780,6 +780,48 @@ describe('sweep and the ok-to-test label', () => {
   })
 })
 
+describe('sweep and CLA', () => {
+  const signaturesSource = 'Codertocat/cla:cla/signatures.json'
+
+  function serveCla() {
+    const statuses: Record<string, unknown>[] = []
+    const sigFile = structuredClone(labelFileContents)
+    sigFile.content = Buffer.from(JSON.stringify([{ name: 'octocat', id: 583231 }])).toString('base64')
+    server.use(
+      prowYaml(`cla:\n  signatures: ${signaturesSource}\n`),
+      ...utils.noOrgOrRepoConfigExcept('.github/prow.yaml'),
+      http.get(utils.contentsUrl(signaturesSource), utils.mockResponse(200, sigFile)),
+      http.get(`${repo}/pulls/1/commits`, () => json([{ sha: 'a1', author: { login: 'octocat', id: 583231, type: 'User' } }])),
+      http.get(`${repo}/issues/1`, () => json({ number: 1, labels: [] })),
+      utils.repoHasLabels(['cla: yes', 'cla: no']),
+      http.post(`${repo}/issues/1/labels`, () => json([])),
+      http.post(`${repo}/statuses/:sha`, async ({ request }) => {
+        statuses.push(await request.json() as Record<string, unknown>)
+        return json({}, 201)
+      }),
+    )
+    return statuses
+  }
+
+  it('skips CLA enforcement when /check-cla is not in prow-commands', async () => {
+    servePulls([{ number: 1 }])
+    const statuses = serveCla()
+
+    await expect(sweep(context)).resolves.toMatchObject({ candidates: [1], failures: [] })
+    expect(statuses).toEqual([])
+  })
+
+  it('enforces CLA when /check-cla is in prow-commands', async () => {
+    utils.setupJobsEnv('sweep')
+    process.env['INPUT_PROW-COMMANDS'] = '/check-cla'
+    servePulls([{ number: 1, head: 'clasha' }])
+    const statuses = serveCla()
+
+    await expect(sweep(context)).resolves.toMatchObject({ candidates: [1], failures: [] })
+    expect(statuses).toEqual([expect.objectContaining({ context: 'prow/cla', state: 'success' })])
+  })
+})
+
 describe('handleCronJobs', () => {
   it('jobs: sweep lgtm runs both', async () => {
     servePulls([{ number: 1, labels: ['lgtm'] }])

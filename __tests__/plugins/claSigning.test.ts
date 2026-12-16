@@ -7,13 +7,18 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { handleIssueComment } from '../../src/issueComment/handleIssueComment'
 import { addSignature, isSignPhrase, loadSignatures, recordSignature, signatureWriteAttempts, signFromComment } from '../../src/plugins/cla'
+import { checkRequiredLabels } from '../../src/plugins/requireMatchingLabel'
 import { tideOnComment } from '../../src/plugins/tide'
 import { claSignPhrase } from '../../src/utils/config'
 import { newOctokit } from '../../src/utils/octokit'
 import issueCommentEvent from '../fixtures/issues/issueCommentEvent.json'
 import * as utils from '../testUtils'
 
-// the merge gate after a signature has its own tests; here it only has to run
+// the post-command sweep after a signature has its own tests; here it only has to run
+vi.mock('../../src/plugins/requireMatchingLabel', async importOriginal => ({
+  ...await importOriginal<typeof import('../../src/plugins/requireMatchingLabel')>(),
+  checkRequiredLabels: vi.fn(async () => {}),
+}))
 vi.mock('../../src/plugins/tide', async importOriginal => ({
   ...await importOriginal<typeof import('../../src/plugins/tide')>(),
   tideOnComment: vi.fn(async () => {}),
@@ -24,6 +29,7 @@ utils.failTestOnUnhandledRequests(server)
 beforeAll(() => server.listen(utils.failOnUnhandledRequest))
 afterEach(() => {
   server.resetHandlers()
+  vi.mocked(checkRequiredLabels).mockClear()
   vi.mocked(tideOnComment).mockClear()
 })
 afterAll(() => server.close())
@@ -266,9 +272,10 @@ describe('signFromComment', () => {
 describe('signing from handleIssueComment', () => {
   beforeEach(() => utils.setupActionsEnv('/lgtm /check-cla'))
 
-  it('runs the merge gate after a signature and runs no command', async () => {
+  it('runs required-label re-check and the merge gate after a signature and runs no command', async () => {
     serve()
     await handleIssueComment(signingComment())
+    expect(checkRequiredLabels).toHaveBeenCalledTimes(1)
     expect(tideOnComment).toHaveBeenCalledTimes(1)
     expect(core.setFailed).not.toHaveBeenCalled()
   })
@@ -276,11 +283,12 @@ describe('signing from handleIssueComment', () => {
   it('stops after a refusal', async () => {
     serve({ commits: [] })
     await handleIssueComment(signingComment())
+    expect(checkRequiredLabels).not.toHaveBeenCalled()
     expect(tideOnComment).not.toHaveBeenCalled()
     expect(core.setFailed).not.toHaveBeenCalled()
   })
 
-  it('fails the run when the signature cannot be recorded, or the merge gate fails', async () => {
+  it('fails the run when the signature cannot be recorded, or the post-sign sweep fails', async () => {
     serve()
     server.use(http.put(utils.contentsUrl(source), () => HttpResponse.json({ message: 'Resource not accessible by integration' }, { status: 403 })))
     await handleIssueComment(signingComment())
@@ -291,6 +299,6 @@ describe('signing from handleIssueComment', () => {
     serve()
     vi.mocked(tideOnComment).mockRejectedValueOnce(new Error('gate'))
     await handleIssueComment(signingComment())
-    expect(core.setFailed).toHaveBeenCalledWith('error handling issue comment: Error: gate')
+    expect(core.setFailed).toHaveBeenCalledWith('Error: gate')
   })
 })

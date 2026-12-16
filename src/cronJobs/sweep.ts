@@ -7,7 +7,7 @@ import { approvePendingRuns, okToTestLabel } from '../issueComment/trigger'
 import { platform } from '../platform'
 import { evaluateApproval } from '../plugins/approve'
 import { blunderbussSettings, requestOwnersReviewers } from '../plugins/blunderbuss'
-import { enforceCla } from '../plugins/cla'
+import { claEnabled, enforceCla } from '../plugins/cla'
 import { lgtmSettings } from '../plugins/lgtmBinding'
 import { applyOwnersLabels } from '../plugins/ownersLabel'
 import { enforceRequiredLabels } from '../plugins/requireMatchingLabel'
@@ -152,9 +152,11 @@ async function sweepPullRequest(octokit: Octokit, context: Context, pr: PullsLis
   ]
   const steps: Step[] = [
     ['require-matching-label', () => enforceRequiredLabels(octokit, context, { issueNumber: pr.number, isPullRequest: true })],
-    ['cla', async () => {
-      await enforceCla(octokit, context, { number: pr.number, sha: pr.head.sha })
-    }],
+    ...(claEnabled()
+      ? [['cla', async () => {
+          await enforceCla(octokit, context, { number: pr.number, sha: pr.head.sha })
+        }] as Step]
+      : []),
     ...(hasOwners ? ownersSteps : []),
     ['ok-to-test', () => approveIfTrusted(octokit, context, pr)],
     ['tide', async () => {

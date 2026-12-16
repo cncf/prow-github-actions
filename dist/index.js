@@ -33986,7 +33986,7 @@ class RequestError extends Error {
 
 
 // pkg/dist-src/version.js
-var dist_bundle_VERSION = "10.0.19";
+var dist_bundle_VERSION = "10.0.16";
 
 // pkg/dist-src/defaults.js
 var defaults_default = {
@@ -34064,7 +34064,10 @@ async function fetchWrapper(requestOptions) {
   }
   const status = fetchResponse.status;
   const url = fetchResponse.url;
-  const responseHeaders = Object.fromEntries(fetchResponse.headers);
+  const responseHeaders = {};
+  for (const [key, value] of fetchResponse.headers) {
+    responseHeaders[key] = value;
+  }
   const octokitResponse = {
     url,
     status,
@@ -34134,7 +34137,7 @@ async function getResponseData(response) {
   }
 }
 function isJSONResponse(mimetype) {
-  return mimetype.type === "application/json" || mimetype.type === "application/graphql-response+json" || mimetype.type === "application/scim+json";
+  return mimetype.type === "application/json" || mimetype.type === "application/scim+json";
 }
 function toErrorMessage(data) {
   if (typeof data === "string") {
@@ -34146,9 +34149,9 @@ function toErrorMessage(data) {
   if (typeof data === "object" && data !== null && "message" in data) {
     const objectData = data;
     const suffix = "documentation_url" in objectData ? ` - ${objectData.documentation_url}` : "";
-    return Array.isArray(objectData.errors) ? `${objectData.message}: ${objectData.errors.map((v) => JSONStringify(v)).join(", ")}${suffix}` : `${objectData.message}${suffix}`;
+    return Array.isArray(objectData.errors) ? `${objectData.message}: ${objectData.errors.map((v) => JSON.stringify(v)).join(", ")}${suffix}` : `${objectData.message}${suffix}`;
   }
-  return `Unknown error: ${JSONStringify(data)}`;
+  return `Unknown error: ${JSON.stringify(data)}`;
 }
 
 // pkg/dist-src/with-defaults.js
@@ -46482,9 +46485,11 @@ async function sweepPullRequest(octokit, context, pr, plugins) {
     ];
     const steps = [
         ['require-matching-label', () => enforceRequiredLabels(octokit, context, { issueNumber: pr.number, isPullRequest: true })],
-        ['cla', async () => {
-                await enforceCla(octokit, context, { number: pr.number, sha: pr.head.sha });
-            }],
+        ...(claEnabled()
+            ? [['cla', async () => {
+                        await enforceCla(octokit, context, { number: pr.number, sha: pr.head.sha });
+                    }]]
+            : []),
         ...(hasOwners ? ownersSteps : []),
         ['ok-to-test', () => approveIfTrusted(octokit, context, pr)],
         ['tide', async () => {
@@ -47932,15 +47937,17 @@ async function handleIssueComment(context = platform_platform().context()) {
         return;
     }
     // a comment that is the CLA sign phrase signs, and carries no command; after a signature the
-    // bot's own label write fires no `labeled` event, so the merge gate it would have run runs here
-    const signing = await signFromComment(context).then(async (outcome) => {
-        if (outcome === 'signed') {
-            await tideOnComment(context);
-        }
-        return outcome;
-    }).catch(normalizeError);
+    // bot's own label write fires no `labeled` event, so the post-command sweep runs here
+    const signing = await signFromComment(context).catch(normalizeError);
     if (signing instanceof Error) {
         platform_platform().fail(`error handling issue comment: ${signing}`);
+        return;
+    }
+    if (signing === 'signed') {
+        const failures = await handleIssueComment_sweep(context, false);
+        if (failures.length > 0) {
+            platform_platform().fail(failures.join('; '));
+        }
         return;
     }
     if (signing !== 'ignored') {
