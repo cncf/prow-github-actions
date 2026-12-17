@@ -10,7 +10,7 @@ import { lgtmOnPullRequest } from '../../src/plugins/lgtmBinding'
 import { ownersLabel } from '../../src/plugins/ownersLabel'
 import { requireMatchingLabel } from '../../src/plugins/requireMatchingLabel'
 import { tideOnPullRequest } from '../../src/plugins/tide'
-import { handlePullReq, pullRequestHandlers } from '../../src/pullReq/handlePullReq'
+import { bodyCommandsOnPullRequest, handlePullReq, pullRequestHandlers } from '../../src/pullReq/handlePullReq'
 
 import issuePayload from '../fixtures/issues/issue.json'
 import prOpenedEvent from '../fixtures/pullReq/pullReqOpenedEvent.json'
@@ -29,8 +29,8 @@ beforeEach(() => {
 afterEach(() => server.resetHandlers())
 afterAll(() => server.close())
 
-it('registers require-matching-label, owners-label, blunderbuss, lgtm, approve, ok-to-test and tide, in that order', () => {
-  expect(registeredHandlers).toEqual([requireMatchingLabel, claOnPullRequest, ownersLabel, blunderbuss, lgtmOnPullRequest, approveOnPullRequest, okToTestOnPullRequest, tideOnPullRequest])
+it('registers body-commands, require-matching-label, cla, owners-label, blunderbuss, lgtm, approve, ok-to-test and tide, in that order', () => {
+  expect(registeredHandlers).toEqual([bodyCommandsOnPullRequest, requireMatchingLabel, claOnPullRequest, ownersLabel, blunderbuss, lgtmOnPullRequest, approveOnPullRequest, okToTestOnPullRequest, tideOnPullRequest])
 })
 
 // the lgtm PR job only acts on new commits; the fixture is an `opened` event
@@ -239,4 +239,62 @@ it.each(['synchronize', 'opened', 'labeled'])('ok-to-test makes no Actions call 
   await expect(handlePullReq(new utils.MockContext({ ...prOpenedEvent, action }))).resolves.toBeUndefined()
 
   await expect(runs.notCalled()).resolves.toBe('not called')
+})
+
+it('runs pull_request body commands on opened with pull_request context so /cc works', async () => {
+  utils.setupActionsEnv('/cc /hold')
+  pullRequestHandlers.push(bodyCommandsOnPullRequest)
+  const repoUrl = `${utils.api}/repos/Codertocat/Hello-World`
+  const observeReviewers = new utils.ObserveRequest()
+  const observeHold = new utils.ObserveRequest()
+  server.use(
+    ...utils.noOrgOrRepoConfigExcept(),
+    http.get(`${utils.api}/orgs/Codertocat/members/octocat`, utils.mockResponse(204)),
+    http.post(`${repoUrl}/pulls/1/requested_reviewers`, utils.mockResponse(201, {}, observeReviewers)),
+    http.get(`${repoUrl}/labels`, utils.mockResponse(200, [{ name: 'do-not-merge/hold' }])),
+    http.post(`${repoUrl}/issues/1/labels`, utils.mockResponse(200, [], observeHold)),
+  )
+
+  const event = structuredClone(prOpenedEvent)
+  event.action = 'opened'
+  event.pull_request.body = '/cc @octocat\n/hold'
+  const setFailed = vi.spyOn(core, 'setFailed').mockImplementation(() => {})
+
+  await handlePullReq(new utils.MockContext(event))
+
+  await expect(observeReviewers.body()).resolves.toEqual({ reviewers: ['octocat'] })
+  await expect(observeHold.body()).resolves.toEqual({ labels: ['do-not-merge/hold'] })
+  expect(setFailed).not.toHaveBeenCalled()
+})
+
+it('runs body commands on fork pull_request_target opened but ignores null body and non-opened actions', async () => {
+  utils.setupActionsEnv('/hold')
+  pullRequestHandlers.push(bodyCommandsOnPullRequest)
+  const repoUrl = `${utils.api}/repos/Codertocat/Hello-World`
+  const observeHold = new utils.ObserveRequest()
+  server.use(
+    ...utils.noOrgOrRepoConfigExcept(),
+    http.get(`${repoUrl}/labels`, utils.mockResponse(200, [{ name: 'do-not-merge/hold' }])),
+    http.post(`${repoUrl}/issues/1/labels`, utils.mockResponse(200, [], observeHold)),
+  )
+
+  const forkTarget = structuredClone(prOpenedEvent)
+  forkTarget.pull_request.head.repo.full_name = 'octocat/Hello-World'
+  forkTarget.pull_request.body = '/hold'
+  const forkContext = new utils.MockContext(forkTarget)
+  forkContext.eventName = 'pull_request_target'
+
+  const nullBody = structuredClone(prOpenedEvent)
+  nullBody.pull_request.body = null as unknown as string
+  const edited = structuredClone(prOpenedEvent)
+  edited.action = 'edited'
+  edited.pull_request.body = '/hold'
+  const setFailed = vi.spyOn(core, 'setFailed').mockImplementation(() => {})
+
+  await handlePullReq(forkContext)
+  await handlePullReq(new utils.MockContext(nullBody))
+  await handlePullReq(new utils.MockContext(edited))
+
+  await expect(observeHold.body()).resolves.toEqual({ labels: ['do-not-merge/hold'] })
+  expect(setFailed).not.toHaveBeenCalled()
 })
