@@ -1,6 +1,7 @@
 import type { Context } from '../utils/context'
 import type { EventHandler } from '../utils/events'
 
+import { bodyCommands } from '../issueComment/handleIssueComment'
 import { okToTestOnPullRequest } from '../issueComment/trigger'
 import { platform } from '../platform'
 import { approveOnPullRequest } from '../plugins/approve'
@@ -11,10 +12,16 @@ import { ownersLabel } from '../plugins/ownersLabel'
 import { requireMatchingLabel } from '../plugins/requireMatchingLabel'
 import { tideOnPullRequest } from '../plugins/tide'
 import { runEventHandlers, skipReadOnlyForkRun } from '../utils/events'
+
 import { onPrLgtm } from './onPrLgtm'
 
-/** handlers that run on every `pull_request` / `pull_request_target` event, in this order, next to the `jobs` input; lgtm binds a hand-applied label and approve applies its label before tide reads them; ok-to-test approves the pending runs of a trusted pull request; cla sets its label before tide reads it */
-export const pullRequestHandlers: EventHandler[] = [requireMatchingLabel, claOnPullRequest, ownersLabel, blunderbuss, lgtmOnPullRequest, approveOnPullRequest, okToTestOnPullRequest, tideOnPullRequest]
+/** runs `/commands` found in the pull request body when a pull request is opened */
+export async function bodyCommandsOnPullRequest(context: Context): Promise<void> {
+  await bodyCommands(context, platform().inputs.get('prow-commands', { required: false }))
+}
+
+/** handlers that run on every `pull_request` / `pull_request_target` event, in this order, next to the `jobs` input; body commands run first so `/kind`, `/area`, `/assign`, etc. take effect before `require_matching_label` and `blunderbuss`; lgtm binds a hand-applied label and approve applies its label before tide reads them; ok-to-test approves the pending runs of a trusted pull request; cla sets its label before tide reads it */
+export const pullRequestHandlers: EventHandler[] = [bodyCommandsOnPullRequest, requireMatchingLabel, claOnPullRequest, ownersLabel, blunderbuss, lgtmOnPullRequest, approveOnPullRequest, okToTestOnPullRequest, tideOnPullRequest]
 
 /**
  * This method handles any pull-request configuration for configured workflows:
