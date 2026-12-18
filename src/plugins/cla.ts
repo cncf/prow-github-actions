@@ -9,6 +9,7 @@ import { createComment, createCommentOnce } from '../utils/comments'
 import { claLabels, claSignPhrase, isMapping, loadProwConfig, parseExplicitSource, readSource, resolveCla } from '../utils/config'
 import { getCurrentLabels, labelIssue, removeLabels } from '../utils/labeling'
 import { newOctokitFromInputs } from '../utils/octokit'
+import { loadPullRequestOwners } from '../utils/pullRequestOwners'
 
 /** the commit status the check sets on the head commit, for branch protection to require */
 export const claStatusContext = 'prow/cla'
@@ -68,6 +69,8 @@ export interface ClaVerdict {
   unlinked: string[]
   /** the pull request has more commits than the API lists */
   truncated: boolean
+  /** the lowercased login of the OWNERS member whose `exempt_label` waived the check */
+  exemptedBy?: string
 }
 
 /**
@@ -205,6 +208,14 @@ export async function enforceCla(octokit: Octokit, context: Context, subject: Cl
     return undefined
   }
 
+  const exemptedBy = await exemption(octokit, context, subject.number, settings)
+  if (exemptedBy !== undefined) {
+    platform().log.info(`cla: #${subject.number} is exempt: ${settings.exempt_label} was added by ${exemptedBy}, who is in OWNERS`)
+    await applyLabels(octokit, context, subject.number, settings, true)
+    await setStatus(octokit, context, subject.sha, true, `waived: ${settings.exempt_label} added by ${exemptedBy}, an OWNERS member`)
+    return { signed: true, missing: [], unlinked: [], truncated: false, exemptedBy }
+  }
+
   const [signatures, commits] = await Promise.all([
     loadSignatures(octokit, settings.signatures),
     octokit.paginate(octokit.pulls.listCommits, { ...context.repo, pull_number: subject.number, per_page: 100 }) as Promise<PullCommit[]>,
@@ -214,18 +225,70 @@ export async function enforceCla(octokit: Octokit, context: Context, subject: Cl
 
   await applyLabels(octokit, context, subject.number, settings, verdict.signed)
 
-  await octokit.repos.createCommitStatus({
-    ...context.repo,
-    sha: subject.sha,
-    context: claStatusContext,
-    state: verdict.signed ? 'success' : 'failure',
-    description: (verdict.signed ? 'every commit author has signed the CLA' : describe(verdict)).slice(0, 140),
-  })
+  await setStatus(octokit, context, subject.sha, verdict.signed, verdict.signed ? 'every commit author has signed the CLA' : describe(verdict))
 
   if (!verdict.signed) {
     await createCommentOnce(octokit, context, subject.number, marker(verdict), message(verdict, settings, settings.signatures))
   }
   return verdict
+}
+
+async function setStatus(octokit: Octokit, context: Context, sha: string, success: boolean, description: string): Promise<void> {
+  await octokit.repos.createCommitStatus({
+    ...context.repo,
+    sha,
+    context: claStatusContext,
+    state: success ? 'success' : 'failure',
+    description: description.slice(0, 140),
+  })
+}
+
+/** the part of an `issues.listEvents` item exemption reads */
+interface LabelEvent {
+  event?: string
+  actor?: { login?: string } | null
+  label?: { name?: string } | null
+}
+
+/**
+ * exemption tells who waived the check for a pull request: `cla.exempt_label`
+ * is on it, and the last person to add the label is an approver or reviewer
+ * (directly or through a team) in an OWNERS file covering the pull request's
+ * changed files, read from the base branch so the pull request cannot name
+ * its own owners. Anyone else's label waives nothing, and the commits are
+ * checked as usual.
+ *
+ * @param octokit - a hydrated github client
+ * @param context - the github context of the current action event
+ * @param number - the pull request
+ * @param settings - the resolved cla section
+ * @returns the lowercased login of the owner who added the label, or undefined
+ */
+export async function exemption(octokit: Octokit, context: Context, number: number, settings: Pick<ResolvedCla, 'exempt_label'>): Promise<string | undefined> {
+  if (settings.exempt_label === undefined) {
+    return undefined
+  }
+  const label = settings.exempt_label.toLowerCase()
+  const current = (await getCurrentLabels(octokit, context, number)).map(name => name.toLowerCase())
+  if (!current.includes(label)) {
+    return undefined
+  }
+
+  const events = await octokit.paginate(octokit.issues.listEvents, { ...context.repo, issue_number: number, per_page: 100 }) as LabelEvent[]
+  const added = events.filter(event => event.event === 'labeled' && event.label?.name?.toLowerCase() === label).at(-1)
+  const login = added?.actor?.login?.toLowerCase()
+  if (login === undefined) {
+    platform().log.info(`cla: #${number} carries ${settings.exempt_label}, but GitHub does not say who added it; checking the signatures`)
+    return undefined
+  }
+
+  const owners = await loadPullRequestOwners(octokit, context, number)
+  const isOwner = [...owners.perFile.values()].some(set => set !== undefined && (set.approvers.has(login) || set.reviewers.has(login)))
+  if (!isOwner) {
+    platform().log.info(`cla: ${settings.exempt_label} on #${number} was added by ${login}, who is in no OWNERS file covering its changes; checking the signatures`)
+    return undefined
+  }
+  return login
 }
 
 async function applyLabels(octokit: Octokit, context: Context, number: number, settings: ResolvedCla, signed: boolean): Promise<void> {
@@ -475,14 +538,16 @@ export async function signFromComment(context: Context = platform().context()): 
 /**
  * claOnPullRequest is the `pull_request` / `pull_request_target` handler:
  * on `opened`, `reopened` and `synchronize` it checks the pull request's
- * commit authors against the signatures.
+ * commit authors against the signatures, and on `labeled` and `unlabeled`
+ * re-checks when the label is `cla.exempt_label`.
  *
  * @param context - the github context of the current action event
  */
 export async function claOnPullRequest(context: Context = platform().context()): Promise<void> {
   const action: string | undefined = context.payload.action
   const pull = context.payload.pull_request
-  if (action === undefined || !triggerActions.has(action) || pull === undefined) {
+  const relabeled = action === 'labeled' || action === 'unlabeled'
+  if (action === undefined || !(triggerActions.has(action) || relabeled) || pull === undefined) {
     platform().log.debug(`cla: skipping ${action} action`)
     return
   }
@@ -491,7 +556,17 @@ export async function claOnPullRequest(context: Context = platform().context()):
     return
   }
 
-  await enforceCla(newOctokitFromInputs(), context, { number: pull.number, sha: pull.head.sha })
+  const octokit = newOctokitFromInputs()
+  if (relabeled) {
+    const exempt = resolveCla((await loadProwConfig(octokit, context)).cla).exempt_label
+    const name: unknown = context.payload.label?.name
+    if (exempt === undefined || typeof name !== 'string' || name.toLowerCase() !== exempt.toLowerCase()) {
+      platform().log.debug(`cla: skipping ${action} action of a label other than cla.exempt_label`)
+      return
+    }
+  }
+
+  await enforceCla(octokit, context, { number: pull.number, sha: pull.head.sha })
 }
 
 /**

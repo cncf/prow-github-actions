@@ -3,7 +3,7 @@ import type { ProwConfig, RequireMatchingLabel } from '../utils/config'
 import type { Context } from '../utils/context'
 
 import { platform } from '../platform'
-import { createComment } from '../utils/comments'
+import { createComment, ownComments } from '../utils/comments'
 import { loadProwConfig } from '../utils/config'
 import { parseDuration } from '../utils/duration'
 import { getCurrentLabels, labelIssue, removeLabels } from '../utils/labeling'
@@ -258,11 +258,7 @@ async function botCommentsWithMarker(octokit: Octokit, context: Context, issueNu
     throw new Error(`could not list comments: ${e}`)
   }
 
-  return comments.filter(comment => isBot(comment) && (comment.body ?? '').includes(marker))
-}
-
-function isBot(comment: IssueComment): boolean {
-  return comment.user?.type === 'Bot' || comment.user?.login === 'github-actions[bot]'
+  return ownComments(octokit, comments, marker)
 }
 
 function sameLabel(a: string, b: string): boolean {
