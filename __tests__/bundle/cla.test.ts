@@ -78,6 +78,7 @@ describe('dist/index.js CLA', () => {
     commits?: Commit[]
     labels?: string[]
     comments?: unknown[]
+    owners?: Record<string, string>
   }
 
   // the organization configuration, the signatures file and every endpoint the check reads or writes on pull request #1
@@ -97,7 +98,7 @@ describe('dist/index.js CLA', () => {
     gh.route('GET', `${repo}/issues/1/comments`, { status: 200, body: options.comments ?? [] })
     gh.route('POST', `${repo}/issues/1/comments`, { status: 201, body: {} })
     // the other pull_request handlers and tide read the pull request and probe its base for OWNERS
-    routeOwners({}, ['x.go'])
+    routeOwners(options.owners ?? {}, ['x.go'])
   }
 
   function opened(payload: Record<string, unknown> = pullReqOpenedEvent, commands = '/check-cla') {
@@ -281,6 +282,45 @@ describe('dist/index.js CLA', () => {
       expect(result.status, result.stdout).toBe(1)
       expect(result.errors.join('\n')).toContain(message)
       expect(statuses()).toEqual([])
+    })
+  })
+
+  describe('cla.exempt_label', () => {
+    const config = `cla:\n  signatures: ${source}\n  exempt_label: upstream\n`
+    const owners = { OWNERS: 'approvers:\n- alice\n' }
+    const unsigned = [{ sha: 'd000001', author: user('upstream-dev', 4242) }]
+    // with an OWNERS file the approve plugin posts its notifier and blunderbuss requests reviewers too
+    const addedBy = (login: string) => {
+      gh.route('GET', `${repo}/issues/1/events`, {
+        status: 200,
+        body: [{ event: 'labeled', actor: { login }, label: { name: 'upstream' } }],
+      })
+      gh.route('POST', `${repo}/pulls/1/requested_reviewers`, { status: 201, body: {} })
+    }
+    const claComments = () => posted().filter(body => body.includes('prow-github-actions/cla'))
+
+    it('passes a PR an OWNERS approver labeled, without reading the signatures or mentioning anyone', async () => {
+      serve({ config, owners, labels: ['upstream'], commits: unsigned })
+      addedBy('alice')
+
+      const result = await opened()
+
+      expect(result.status, result.stdout).toBe(0)
+      expect(statuses()).toEqual([expect.objectContaining({ sha: headSha, state: 'success', description: 'waived: upstream added by alice, an OWNERS member' })])
+      expect(added()).toContainEqual(['cla: yes'])
+      expect(claComments()).toEqual([])
+      expect(signatureReads()).toEqual([])
+    })
+
+    it('checks the commits of a PR labeled by someone in no OWNERS file', async () => {
+      serve({ config, owners, labels: ['upstream'], commits: unsigned })
+      addedBy('mallory')
+
+      const result = await opened()
+
+      expect(result.status, result.stdout).toBe(0)
+      expect(statuses()).toEqual([expect.objectContaining({ sha: headSha, state: 'failure', description: 'not signed: upstream-dev' })])
+      expect(claComments()).toEqual([expect.stringContaining('No signature found for: @upstream-dev')])
     })
   })
 

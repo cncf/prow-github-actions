@@ -366,6 +366,18 @@ describe('approveOnPullRequest', () => {
     await expect(writes.postComment.notCalled()).resolves.toBe('not called')
   })
 
+  // a user token (PAT) comments as an ordinary User, so the notifier is found by the token's login
+  it('a notifier posted under a user token (PAT) is edited in place, not duplicated', async () => {
+    server.use(utils.mergeQueueGraphql({ enabled: false, viewer: 'release-bot' }).handler)
+    const stale: Comment = { id: 900, body: `[APPROVALNOTIFIER] This PR is **NOT APPROVED**\n\nstale\n${notifierMarker}`, user: { login: 'release-bot', type: 'User' } }
+    const writes = serve({ labels: ['approved'], comments: [stale, { body: '/approve', user: { login: 'bob' } }, { body: '/approve', user: { login: 'carol' } }] })
+
+    await approveOnPullRequest(prEvent('synchronize'))
+
+    await expect(writes.patchComment.called()).resolves.toBe('called')
+    await expect(writes.postComment.notCalled()).resolves.toBe('not called')
+  })
+
   it('a human quoting the notifier marker is not mistaken for the notifier', async () => {
     const quote: Comment = { id: 900, body: `> ${notifierMarker}\n\nwhat is this marker?`, user: { login: 'dave', type: 'User' } }
     const writes = serve({ comments: [quote, { body: '/approve', user: { login: 'bob' } }] })

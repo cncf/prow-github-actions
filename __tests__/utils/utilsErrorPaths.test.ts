@@ -100,6 +100,7 @@ describe('utils error paths', () => {
     it('ignores a human comment carrying the marker and posts', async () => {
       const post = new utils.ObserveRequest()
       server.use(
+        utils.mergeQueueGraphql({ viewer: 'github-actions[bot]' }).handler,
         http.get(`${repo}/issues/1/comments`, utils.mockResponse(200, [
           { id: 1, body: marker, user: { login: 'alice', type: 'User' } },
           { id: 2, body: null, user: { login: 'github-actions[bot]', type: 'Bot' } },

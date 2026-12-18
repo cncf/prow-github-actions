@@ -5,7 +5,7 @@ import type { PullRequestOwners } from '../utils/pullRequestOwners'
 
 import { platform } from '../platform'
 import { hasCommand, hasExactArgs } from '../utils/command'
-import { createComment, normalizeLogin } from '../utils/comments'
+import { createComment, normalizeLogin, ownComments } from '../utils/comments'
 import { loadProwConfig } from '../utils/config'
 import { labelIssue, removeLabels } from '../utils/labeling'
 import { newOctokitFromInputs } from '../utils/octokit'
@@ -404,8 +404,8 @@ async function syncLabel(octokit: Octokit, context: Context, owners: PullRequest
 }
 
 async function upsertNotifier(octokit: Octokit, context: Context, pullNumber: number, comments: IssueComment[], body: string): Promise<void> {
-  const existing = comments.find((comment): comment is IssueComment & { body: string } =>
-    isBot(comment.user) && typeof comment.body === 'string' && comment.body.includes(notifierMarker))
+  const existing = (await ownComments(octokit, comments, notifierMarker))
+    .find((comment): comment is IssueComment & { body: string } => typeof comment.body === 'string')
   if (existing === undefined) {
     await createComment(octokit, context, pullNumber, body)
     return
@@ -422,10 +422,6 @@ async function upsertNotifier(octokit: Octokit, context: Context, pullNumber: nu
   catch (e) {
     throw new Error(`could not update the approval notifier: ${e}`)
   }
-}
-
-function isBot(user: IssueComment['user']): boolean {
-  return user?.type === 'Bot' || user?.login === 'github-actions[bot]'
 }
 
 async function listComments(octokit: Octokit, context: Context, pullNumber: number): Promise<IssueComment[]> {

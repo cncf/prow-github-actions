@@ -6,13 +6,14 @@ import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { handleIssueComment } from '../../src/issueComment/handleIssueComment'
-import { checkCla, claEnabled, claLabels, claOnPullRequest, claStatusContext, coveredByDomain, enforceCla, evaluateCommits, loadSignatures, maxListedCommits, parseSignatures } from '../../src/plugins/cla'
+import { checkCla, claEnabled, claLabels, claOnPullRequest, claStatusContext, coveredByDomain, enforceCla, evaluateCommits, exemption, loadSignatures, maxListedCommits, parseSignatures } from '../../src/plugins/cla'
 import { mergeProwConfig, parseProwConfig, readSource, resolveCla } from '../../src/utils/config'
 import { desiredLabels } from '../../src/utils/labelCatalog'
 import { newOctokit } from '../../src/utils/octokit'
 import issueCommentEvent from '../fixtures/issues/issueCommentEvent.json'
 import pullReqOpenedEvent from '../fixtures/pullReq/pullReqOpenedEvent.json'
 import * as utils from '../testUtils'
+import { prHandlers } from '../utils/ownersFixtures'
 
 const server = setupServer()
 utils.failTestOnUnhandledRequests(server)
@@ -165,7 +166,7 @@ describe('the cla configuration section', () => {
 
   it.each([
     ['cla: []\n', 'x: cla must be a mapping'],
-    ['cla:\n  signers: o/r:p\n', 'x: cla.signers is not a known key, expected one of signatures, label_prefix, ignore, domains, allow_bots, document, instructions'],
+    ['cla:\n  signers: o/r:p\n', 'x: cla.signers is not a known key, expected one of signatures, label_prefix, ignore, domains, allow_bots, document, instructions, exempt_label'],
     ['cla:\n  document: http://example.com/cla\n', 'x: cla.document must be an https:// url'],
     ['cla:\n  document: [a]\n', 'x: cla.document must be an https:// url'],
     ['cla:\n  domains: example.com\n', 'x: cla.domains must be a list of email domains, ex: example.com or *.example.com'],
@@ -182,8 +183,15 @@ describe('the cla configuration section', () => {
     ['cla:\n  ignore: [not a login]\n', 'x: cla.ignore must be a list of logins'],
     ['cla:\n  allow_bots: "yes"\n', 'x: cla.allow_bots must be a boolean'],
     ['cla:\n  instructions: [a]\n', 'x: cla.instructions must be a string'],
+    ['cla:\n  exempt_label: " "\n', 'x: cla.exempt_label must be a non-empty string'],
+    ['cla:\n  exempt_label: [upstream]\n', 'x: cla.exempt_label must be a non-empty string'],
   ])('refuses %j', (text, message) => {
     expect(() => parseProwConfig('x', text)).toThrow(message)
+  })
+
+  it('trims exempt_label', () => {
+    expect(parseProwConfig('x', 'cla:\n  exempt_label: " upstream "\n').cla).toEqual({ exempt_label: 'upstream' })
+    expect(resolveCla({ exempt_label: 'upstream' }).exempt_label).toBe('upstream')
   })
 
   it('shallow-merges, the repository field winning', () => {
@@ -381,6 +389,104 @@ describe('claEnabled', () => {
     expect(claEnabled()).toBe(true)
     utils.setupActionsEnv('')
     expect(claEnabled()).toBe(false)
+  })
+})
+
+describe('cla.exempt_label', () => {
+  beforeEach(() => utils.setupActionsEnv('/check-cla'))
+  const context = () => new utils.MockContext(pullReqOpenedEvent)
+  const exemptConfig = `cla:\n  signatures: ${signaturesSource}\n  exempt_label: upstream\n`
+  const owners = { 'OWNERS': 'approvers:\n- alice\nreviewers:\n- bob\n', 'docs/OWNERS': 'approvers:\n- dora\n' }
+
+  /** serves an unsigned pull request whose `upstream` label was last added by `addedBy` */
+  function serveExempt(addedBy: string | undefined, options: { labels?: string[], files?: string[] } = {}) {
+    const writes = serve({ config: exemptConfig, commits: unsignedCommits, labels: options.labels ?? ['upstream'] })
+    const events = [
+      { event: 'labeled', actor: { login: 'alice' }, label: { name: 'upstream' } },
+      { event: 'unlabeled', actor: { login: 'alice' }, label: { name: 'upstream' } },
+      { event: 'labeled', actor: { login: 'alice' }, label: { name: 'kind/feature' } },
+      ...(addedBy === undefined ? [] : [{ event: 'labeled', actor: { login: addedBy }, label: { name: 'Upstream' } }]),
+    ]
+    server.use(
+      ...prHandlers(owners, options.files ?? ['src/a.go']),
+      http.get(`${repo}/issues/1/events`, () => HttpResponse.json(events)),
+    )
+    return writes
+  }
+
+  it.each([
+    ['an approver', 'Alice'],
+    ['a reviewer', 'bob'],
+  ])('passes a pull request whose label %s added, without reading the commits or the signatures', async (_who, addedBy) => {
+    const writes = serveExempt(addedBy)
+    const verdict = await enforceCla(newOctokit('token'), context(), { number: 1, sha: headSha })
+
+    expect(verdict).toEqual({ signed: true, missing: [], unlinked: [], truncated: false, exemptedBy: addedBy.toLowerCase() })
+    expect(writes.signatureReads).toBe(0)
+    expect(writes.added).toEqual([{ labels: ['cla: yes'] }])
+    expect(writes.statuses).toEqual([{ sha: headSha, context: claStatusContext, state: 'success', description: `waived: upstream added by ${addedBy.toLowerCase()}, an OWNERS member` }])
+    expect(writes.comments).toEqual([])
+  })
+
+  it('checks the commits when the label was last added by someone in no OWNERS file', async () => {
+    const writes = serveExempt('mallory')
+    const verdict = await enforceCla(newOctokit('token'), context(), { number: 1, sha: headSha })
+
+    expect(verdict?.signed).toBe(false)
+    expect(verdict?.exemptedBy).toBeUndefined()
+    expect(writes.added).toEqual([{ labels: ['cla: no'] }])
+    expect(writes.comments).toHaveLength(1)
+  })
+
+  it('checks the commits when the label\'s owner covers none of the changed files', async () => {
+    serveExempt('dora', { files: ['src/a.go'] })
+    await expect(exemption(newOctokit('token'), context(), 1, { exempt_label: 'upstream' })).resolves.toBeUndefined()
+  })
+
+  it('waives for an owner of a subdirectory the pull request changes', async () => {
+    serveExempt('dora', { files: ['docs/x.md'] })
+    await expect(exemption(newOctokit('token'), context(), 1, { exempt_label: 'upstream' })).resolves.toBe('dora')
+  })
+
+  it('goes by the last time the label was added, whatever its case', async () => {
+    serveExempt(undefined, { labels: ['upstream'] })
+    await expect(exemption(newOctokit('token'), context(), 1, { exempt_label: 'Upstream' })).resolves.toBe('alice')
+  })
+
+  it('checks the commits when GitHub records nobody adding the label', async () => {
+    serveExempt(undefined, { labels: ['upstream'] })
+    server.use(http.get(`${repo}/issues/1/events`, () => HttpResponse.json([
+      { event: 'labeled', actor: null, label: { name: 'upstream' } },
+    ])))
+    await expect(exemption(newOctokit('token'), context(), 1, { exempt_label: 'upstream' })).resolves.toBeUndefined()
+  })
+
+  it('reads no events when the label is not on the pull request, or none is configured', async () => {
+    serveExempt('alice', { labels: ['kind/feature'] })
+    await expect(exemption(newOctokit('token'), context(), 1, { exempt_label: 'upstream' })).resolves.toBeUndefined()
+    await expect(exemption(newOctokit('token'), context(), 1, {})).resolves.toBeUndefined()
+  })
+
+  it('re-checks when the exempt label is added or removed, and skips any other label', async () => {
+    const writes = serveExempt('alice')
+    const labeled = (action: string, name: string | undefined) =>
+      new utils.MockContext({ ...pullReqOpenedEvent, action, ...(name === undefined ? {} : { label: { name } }) })
+
+    await claOnPullRequest(labeled('labeled', 'UPSTREAM'))
+    expect(writes.statuses).toEqual([expect.objectContaining({ state: 'success' })])
+
+    await claOnPullRequest(labeled('unlabeled', 'upstream'))
+    expect(writes.statuses).toHaveLength(2)
+
+    await claOnPullRequest(labeled('labeled', 'kind/feature'))
+    await claOnPullRequest(labeled('labeled', undefined))
+    expect(writes.statuses).toHaveLength(2)
+  })
+
+  it('skips label events while no exempt_label is configured', async () => {
+    const writes = serve({ commits: signedCommits })
+    await claOnPullRequest(new utils.MockContext({ ...pullReqOpenedEvent, action: 'labeled', label: { name: 'upstream' } }))
+    expect(writes.statuses).toEqual([])
   })
 })
 

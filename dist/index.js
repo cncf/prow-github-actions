@@ -41276,7 +41276,7 @@ const defaultOwnersTideLabels = ['lgtm', 'approved'];
 const defaultTideMissingLabels = ['do-not-merge/*', 'needs-rebase', 'hold'];
 // top level keys of the new form other than `labels`
 const reservedKeys = ['require_matching_label', 'tide', 'hold', 'blunderbuss', 'approve', 'lgtm', 'sweep', 'authorization', 'cla'];
-const claKeys = ['signatures', 'label_prefix', 'ignore', 'domains', 'allow_bots', 'document', 'instructions'];
+const claKeys = ['signatures', 'label_prefix', 'ignore', 'domains', 'allow_bots', 'document', 'instructions', 'exempt_label'];
 /** a contributor signs by commenting exactly this, the phrase CLA Assistant asks for */
 const claSignPhrase = 'I have read the CLA Document and I hereby sign the CLA';
 // a DNS name of two or more labels, each 1-63 letters, digits or inner hyphens
@@ -41818,6 +41818,9 @@ function normalizeCla(source, raw) {
     if (raw.instructions !== undefined && typeof raw.instructions !== 'string') {
         throw new Error(`${source}: cla.instructions must be a string`);
     }
+    if (raw.exempt_label !== undefined && (typeof raw.exempt_label !== 'string' || raw.exempt_label.trim() === '')) {
+        throw new Error(`${source}: cla.exempt_label must be a non-empty string`);
+    }
     return stripUndefined({
         signatures: raw.signatures?.trim(),
         label_prefix: raw.label_prefix?.trim(),
@@ -41826,6 +41829,7 @@ function normalizeCla(source, raw) {
         allow_bots: raw.allow_bots,
         document: raw.document?.trim(),
         instructions: raw.instructions,
+        exempt_label: raw.exempt_label?.trim(),
     });
 }
 // a GitHub login, or a GitHub App's `<slug>[bot]`; no leading `@`, no inner spaces
@@ -41967,6 +41971,7 @@ function resolveCla(cla) {
         allow_bots: cla.allow_bots ?? true,
         document: cla.document,
         instructions: cla.instructions,
+        exempt_label: cla.exempt_label,
     };
 }
 /**
@@ -42027,7 +42032,7 @@ async function createComment(octokit, context, issueNum, message) {
  */
 async function createCommentOnce(octokit, context, issueNum, marker, message) {
     const comments = await octokit.paginate(octokit.issues.listComments, { ...context.repo, issue_number: issueNum, per_page: 100 });
-    if (comments.some(comment => isBotUser(comment.user) && (comment.body ?? '').includes(marker))) {
+    if ((await ownComments(octokit, comments, marker)).length > 0) {
         platform_platform().log.debug(`#${issueNum} already carries ${marker}`);
         return false;
     }
@@ -42036,6 +42041,62 @@ async function createCommentOnce(octokit, context, issueNum, marker, message) {
 }
 function isBotUser(user) {
     return user?.type === 'Bot' || user?.login === 'github-actions[bot]';
+}
+/**
+ * ownComments keeps the comments that carry `marker` and were written by this
+ * action: by a `Bot` user (`GITHUB_TOKEN`, a GitHub App), or by the user
+ * behind the token when it is a user token (PAT), whose comments GitHub
+ * attributes to an ordinary `User`. Without the second case, every run that
+ * looks for its earlier comment misses it and posts another. The token's
+ * login is read only when no `Bot` comment carries the marker, so a pull
+ * request that already has one from `GITHUB_TOKEN` keeps using that one.
+ *
+ * @param octokit - a hydrated github client
+ * @param comments - the comments of an issue or pull request
+ * @param marker - the invisible HTML comment the action's comment carries
+ */
+async function ownComments(octokit, comments, marker) {
+    const marked = comments.filter(comment => (comment.body ?? '').includes(marker));
+    const byBots = marked.filter(comment => isBotUser(comment.user));
+    // a Bot's comment answers without reading the token's login; so does no candidate at all
+    if (byBots.length > 0 || marked.length === 0) {
+        return byBots;
+    }
+    const self = await tokenLogin(octokit);
+    return self === undefined
+        ? []
+        : marked.filter(comment => comment.user?.login !== undefined && normalizeLogin(comment.user.login) === self);
+}
+const viewerQuery = 'query TokenLogin { viewer { login } }';
+/**
+ * tokenLogin is the login the token acts as, normalized by normalizeLogin,
+ * read from the GraphQL `viewer`, which answers for every kind of token, an
+ * installation token included where `GET /user` refuses (`github-actions` for
+ * `GITHUB_TOKEN`, the App's slug for a GitHub App). It is read at most once
+ * per event (RunState). Undefined when GitHub does not say, which callers
+ * treat as "unknown": a failure here is a debug message, never a failed run.
+ *
+ * @param octokit - a hydrated github client
+ */
+function tokenLogin(octokit) {
+    const cache = platform_platform().state().tokenLogins;
+    const key = platform_platform().apiBaseUrl();
+    let pending = cache.get(key);
+    if (pending === undefined) {
+        pending = viewerLogin(octokit);
+        cache.set(key, pending);
+    }
+    return pending;
+}
+async function viewerLogin(octokit) {
+    try {
+        const { viewer } = await octokit.graphql(viewerQuery);
+        return normalizeLogin(viewer.login);
+    }
+    catch (e) {
+        platform_platform().log.debug(`could not read the token's login from the GraphQL viewer: ${e}`);
+        return undefined;
+    }
 }
 /**
  * normalizeLogin lowercases a login and drops the `[bot]` suffix that REST
@@ -44384,37 +44445,8 @@ function tokenIdentity(octokit) {
     }
     return pending;
 }
-const viewerQuery = 'query TokenLogin { viewer { login } }';
-/**
- * tokenLogin is the login the token acts as, normalized by normalizeLogin,
- * read from the GraphQL `viewer`, which answers for every kind of token, an
- * installation token included where `GET /user` refuses (`github-actions` for
- * `GITHUB_TOKEN`, the App's slug for a GitHub App). It is read at most once
- * per event (RunState). Undefined when GitHub does not say, which callers
- * treat as "unknown": a failure here is a debug message, never a failed run.
- *
- * @param octokit - a hydrated github client
- */
-function tokenLogin(octokit) {
-    const cache = platform_platform().state().tokenLogins;
-    const key = platform_platform().apiBaseUrl();
-    let pending = cache.get(key);
-    if (pending === undefined) {
-        pending = viewerLogin(octokit);
-        cache.set(key, pending);
-    }
-    return pending;
-}
-async function viewerLogin(octokit) {
-    try {
-        const { viewer } = await octokit.graphql(viewerQuery);
-        return normalizeLogin(viewer.login);
-    }
-    catch (e) {
-        platform_platform().log.debug(`could not read the token's login from the GraphQL viewer: ${e}`);
-        return undefined;
-    }
-}
+// moved to utils/comments, where ownComments needs it; re-exported for existing imports
+
 /**
  * isOwnReview reports whether a review is the mirrored approval this action
  * submitted: it carries the marker and was written by the token's identity
@@ -45348,7 +45380,8 @@ async function syncLabel(octokit, context, owners, approved) {
     }
 }
 async function upsertNotifier(octokit, context, pullNumber, comments, body) {
-    const existing = comments.find((comment) => isBot(comment.user) && typeof comment.body === 'string' && comment.body.includes(notifierMarker));
+    const existing = (await ownComments(octokit, comments, notifierMarker))
+        .find((comment) => typeof comment.body === 'string');
     if (existing === undefined) {
         await createComment(octokit, context, pullNumber, body);
         return;
@@ -45363,9 +45396,6 @@ async function upsertNotifier(octokit, context, pullNumber, comments, body) {
     catch (e) {
         throw new Error(`could not update the approval notifier: ${e}`);
     }
-}
-function isBot(user) {
-    return user?.type === 'Bot' || user?.login === 'github-actions[bot]';
 }
 async function listComments(octokit, context, pullNumber) {
     try {
@@ -45668,6 +45698,7 @@ async function reviewedBy(octokit, context, pullNumber) {
 
 
 
+
 /** the commit status the check sets on the head commit, for branch protection to require */
 const claStatusContext = 'prow/cla';
 /** `GET /pulls/{n}/commits` lists at most this many commits; a longer pull request cannot be verified */
@@ -45819,6 +45850,13 @@ async function enforceCla(octokit, context, subject) {
         platform_platform().log.debug('cla: no signatures configured');
         return undefined;
     }
+    const exemptedBy = await exemption(octokit, context, subject.number, settings);
+    if (exemptedBy !== undefined) {
+        platform_platform().log.info(`cla: #${subject.number} is exempt: ${settings.exempt_label} was added by ${exemptedBy}, who is in OWNERS`);
+        await applyLabels(octokit, context, subject.number, settings, true);
+        await setStatus(octokit, context, subject.sha, true, `waived: ${settings.exempt_label} added by ${exemptedBy}, an OWNERS member`);
+        return { signed: true, missing: [], unlinked: [], truncated: false, exemptedBy };
+    }
     const [signatures, commits] = await Promise.all([
         loadSignatures(octokit, settings.signatures),
         octokit.paginate(octokit.pulls.listCommits, { ...context.repo, pull_number: subject.number, per_page: 100 }),
@@ -45826,17 +45864,58 @@ async function enforceCla(octokit, context, subject) {
     const verdict = evaluateCommits(commits, signatures, settings);
     platform_platform().log.info(`cla: #${subject.number} ${verdict.signed ? 'signed' : `not signed (${describe(verdict)})`}`);
     await applyLabels(octokit, context, subject.number, settings, verdict.signed);
-    await octokit.repos.createCommitStatus({
-        ...context.repo,
-        sha: subject.sha,
-        context: claStatusContext,
-        state: verdict.signed ? 'success' : 'failure',
-        description: (verdict.signed ? 'every commit author has signed the CLA' : describe(verdict)).slice(0, 140),
-    });
+    await setStatus(octokit, context, subject.sha, verdict.signed, verdict.signed ? 'every commit author has signed the CLA' : describe(verdict));
     if (!verdict.signed) {
         await createCommentOnce(octokit, context, subject.number, marker(verdict), message(verdict, settings, settings.signatures));
     }
     return verdict;
+}
+async function setStatus(octokit, context, sha, success, description) {
+    await octokit.repos.createCommitStatus({
+        ...context.repo,
+        sha,
+        context: claStatusContext,
+        state: success ? 'success' : 'failure',
+        description: description.slice(0, 140),
+    });
+}
+/**
+ * exemption tells who waived the check for a pull request: `cla.exempt_label`
+ * is on it, and the last person to add the label is an approver or reviewer
+ * (directly or through a team) in an OWNERS file covering the pull request's
+ * changed files, read from the base branch so the pull request cannot name
+ * its own owners. Anyone else's label waives nothing, and the commits are
+ * checked as usual.
+ *
+ * @param octokit - a hydrated github client
+ * @param context - the github context of the current action event
+ * @param number - the pull request
+ * @param settings - the resolved cla section
+ * @returns the lowercased login of the owner who added the label, or undefined
+ */
+async function exemption(octokit, context, number, settings) {
+    if (settings.exempt_label === undefined) {
+        return undefined;
+    }
+    const label = settings.exempt_label.toLowerCase();
+    const current = (await getCurrentLabels(octokit, context, number)).map(name => name.toLowerCase());
+    if (!current.includes(label)) {
+        return undefined;
+    }
+    const events = await octokit.paginate(octokit.issues.listEvents, { ...context.repo, issue_number: number, per_page: 100 });
+    const added = events.filter(event => event.event === 'labeled' && event.label?.name?.toLowerCase() === label).at(-1);
+    const login = added?.actor?.login?.toLowerCase();
+    if (login === undefined) {
+        platform_platform().log.info(`cla: #${number} carries ${settings.exempt_label}, but GitHub does not say who added it; checking the signatures`);
+        return undefined;
+    }
+    const owners = await loadPullRequestOwners(octokit, context, number);
+    const isOwner = [...owners.perFile.values()].some(set => set !== undefined && (set.approvers.has(login) || set.reviewers.has(login)));
+    if (!isOwner) {
+        platform_platform().log.info(`cla: ${settings.exempt_label} on #${number} was added by ${login}, who is in no OWNERS file covering its changes; checking the signatures`);
+        return undefined;
+    }
+    return login;
 }
 async function applyLabels(octokit, context, number, settings, signed) {
     const { yes, no } = claLabels(settings);
@@ -46052,14 +46131,16 @@ async function signFromComment(context = platform_platform().context()) {
 /**
  * claOnPullRequest is the `pull_request` / `pull_request_target` handler:
  * on `opened`, `reopened` and `synchronize` it checks the pull request's
- * commit authors against the signatures.
+ * commit authors against the signatures, and on `labeled` and `unlabeled`
+ * re-checks when the label is `cla.exempt_label`.
  *
  * @param context - the github context of the current action event
  */
 async function claOnPullRequest(context = platform_platform().context()) {
     const action = context.payload.action;
     const pull = context.payload.pull_request;
-    if (action === undefined || !triggerActions.has(action) || pull === undefined) {
+    const relabeled = action === 'labeled' || action === 'unlabeled';
+    if (action === undefined || !(triggerActions.has(action) || relabeled) || pull === undefined) {
         platform_platform().log.debug(`cla: skipping ${action} action`);
         return;
     }
@@ -46067,7 +46148,16 @@ async function claOnPullRequest(context = platform_platform().context()) {
         platform_platform().log.debug('cla: /check-cla is not in prow-commands');
         return;
     }
-    await enforceCla(newOctokitFromInputs(), context, { number: pull.number, sha: pull.head.sha });
+    const octokit = newOctokitFromInputs();
+    if (relabeled) {
+        const exempt = resolveCla((await loadProwConfig(octokit, context)).cla).exempt_label;
+        const name = context.payload.label?.name;
+        if (exempt === undefined || typeof name !== 'string' || name.toLowerCase() !== exempt.toLowerCase()) {
+            platform_platform().log.debug(`cla: skipping ${action} action of a label other than cla.exempt_label`);
+            return;
+        }
+    }
+    await enforceCla(octokit, context, { number: pull.number, sha: pull.head.sha });
 }
 /**
  * checkCla is the `/check-cla` comment command: it re-checks an open pull
@@ -46368,10 +46458,7 @@ async function botCommentsWithMarker(octokit, context, issueNumber, rule) {
     catch (e) {
         throw new Error(`could not list comments: ${e}`);
     }
-    return comments.filter(comment => requireMatchingLabel_isBot(comment) && (comment.body ?? '').includes(marker));
-}
-function requireMatchingLabel_isBot(comment) {
-    return comment.user?.type === 'Bot' || comment.user?.login === 'github-actions[bot]';
+    return ownComments(octokit, comments, marker);
 }
 function requireMatchingLabel_sameLabel(a, b) {
     return a.toLowerCase() === b.toLowerCase();

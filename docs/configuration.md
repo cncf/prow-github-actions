@@ -136,6 +136,7 @@ cla:
   ignore: []
   domains: []
   allow_bots: true
+  # exempt_label is unset: no label waives the check
 ```
 
 ### `labels`
@@ -492,6 +493,7 @@ Field | Default | Meaning
 `domains` | `[]` | email domains covered by a corporate CLA: a commit passes when its author email is at one of them, compared case-insensitively. `example.com` covers `a@example.com` only; `*.example.com` covers `a@eng.example.com` but not `a@example.com`. A leading `@` is dropped
 `allow_bots` | `true` | commits authored by a GitHub App (`dependabot[bot]`, `github-actions[bot]`) need no signature
 `instructions` | unset | appended to the comment that names the missing signatures, ex: whom to ask about a corporate CLA
+`exempt_label` | unset | a label that waives the check, ex: `upstream` for pull requests that bring in another project's code. It counts only while the last person to add it is an approver or reviewer in an OWNERS file covering the pull request's changes; see [Exempting a pull request](#exempting-a-pull-request)
 
 #### Checking
 
@@ -511,6 +513,27 @@ The verdict becomes the label and a `prow/cla` commit status on the head commit 
 status in branch protection. On failure the bot comments once per set of missing authors (a
 push that changes nothing about who is missing posts nothing new), links `document` and quotes
 the sign phrase.
+
+#### Exempting a pull request
+
+Some pull requests carry commits whose authors will never sign, such as a merge from the
+upstream project a repository is forked from. With `exempt_label` set, an owner waives the check
+for one by adding that label:
+
+```yaml
+cla:
+  signatures: your-org/cla:cla/signatures.json@main
+  exempt_label: upstream
+```
+
+The check then reads who last added the label (the issue's events). When that person is an
+approver or reviewer, directly or through a team, in an OWNERS file of the base branch covering
+any of the pull request's changed files, the pull request gets `<label_prefix>: yes` and a
+`success` status saying who waived it, without reading the commits or mentioning their authors.
+Anyone else's label waives nothing: the commits are checked as usual. Adding or removing the
+label re-checks the pull request, and so does every later push, so the waiver lasts as long as
+the label. To skip the comment that @-mentions the upstream authors altogether, add the label
+when opening the pull request (`gh pr create --label upstream`).
 
 #### Signing
 

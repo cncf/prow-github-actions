@@ -152,6 +152,12 @@ export interface ClaConfig {
   document?: string
   /** appended to the comment that lists the missing signatures */
   instructions?: string
+  /**
+   * a label that waives the check for a pull request, ex: one that brings in upstream code: it
+   * counts only while the last person to add it is an approver or reviewer in an OWNERS file
+   * covering the pull request's changes
+   */
+  exempt_label?: string
 }
 
 /** ClaConfig with every default applied and `ignore` lower-cased, see resolveCla */
@@ -163,6 +169,7 @@ export interface ResolvedCla {
   allow_bots: boolean
   document?: string
   instructions?: string
+  exempt_label?: string
 }
 
 export interface ProwConfig {
@@ -193,7 +200,7 @@ export const defaultTideMissingLabels = ['do-not-merge/*', 'needs-rebase', 'hold
 
 // top level keys of the new form other than `labels`
 const reservedKeys = ['require_matching_label', 'tide', 'hold', 'blunderbuss', 'approve', 'lgtm', 'sweep', 'authorization', 'cla'] as const
-const claKeys = ['signatures', 'label_prefix', 'ignore', 'domains', 'allow_bots', 'document', 'instructions'] as const
+const claKeys = ['signatures', 'label_prefix', 'ignore', 'domains', 'allow_bots', 'document', 'instructions', 'exempt_label'] as const
 /** a contributor signs by commenting exactly this, the phrase CLA Assistant asks for */
 export const claSignPhrase = 'I have read the CLA Document and I hereby sign the CLA'
 // a DNS name of two or more labels, each 1-63 letters, digits or inner hyphens
@@ -861,6 +868,10 @@ function normalizeCla(source: string, raw: unknown): ClaConfig {
     throw new Error(`${source}: cla.instructions must be a string`)
   }
 
+  if (raw.exempt_label !== undefined && (typeof raw.exempt_label !== 'string' || raw.exempt_label.trim() === '')) {
+    throw new Error(`${source}: cla.exempt_label must be a non-empty string`)
+  }
+
   return stripUndefined({
     signatures: (raw.signatures as string | undefined)?.trim(),
     label_prefix: (raw.label_prefix as string | undefined)?.trim(),
@@ -869,6 +880,7 @@ function normalizeCla(source: string, raw: unknown): ClaConfig {
     allow_bots: raw.allow_bots as boolean | undefined,
     document: (raw.document as string | undefined)?.trim(),
     instructions: raw.instructions as string | undefined,
+    exempt_label: (raw.exempt_label as string | undefined)?.trim(),
   })
 }
 
@@ -1028,6 +1040,7 @@ export function resolveCla(cla: ClaConfig): ResolvedCla {
     allow_bots: cla.allow_bots ?? true,
     document: cla.document,
     instructions: cla.instructions,
+    exempt_label: cla.exempt_label,
   }
 }
 
