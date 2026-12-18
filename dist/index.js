@@ -47950,13 +47950,107 @@ async function handleIssueComment(context = platform_platform().context()) {
     if (signing !== 'ignored') {
         return;
     }
-    const commandConfig = [...new Set(platform_platform().inputs.get('prow-commands', { required: false }).split(/\s+/).filter(command => command !== '').map(command => canonicalCommand(command.toLowerCase())))];
+    const commandConfig = parseCommandConfig(platform_platform().inputs.get('prow-commands', { required: false }));
     // GitHub allows an empty comment, whose body arrives as null
     const commentBody = context.payload.comment?.body ?? '';
     if (commandConfig.length === 0) {
         platform_platform().fail(`please provide a list of space delimited commands / jobs to run. None found`);
         return;
     }
+    const { results, errors } = await executeCommands(context, commandConfig, commentBody);
+    const failures = errors
+        .map(commandError => `${new TypeError(`error handling issue comment: ${commandError}`)}`);
+    if (commandConfig.some((command, i) => results[i] !== 'unmatched' && changesLabels(command))) {
+        const alreadyChecked = commandConfig.includes('/check-required-labels') && hasCommand('/check-required-labels', commentBody);
+        failures.push(...await handleIssueComment_sweep(context, alreadyChecked));
+    }
+    if (failures.length > 0) {
+        platform_platform().fail(failures.join('; '));
+    }
+}
+/**
+ * bodyCommands runs the configured `/commands` found in the body when an issue
+ * or pull request is `opened`. Editing later or reopening is ignored so old
+ * body text cannot replay commands; an empty `prow-commands` input is a no-op
+ * because workflows may subscribe to `issues` or `pull_request` for plugins
+ * or jobs alone.
+ *
+ * @param context - the github actions event context
+ * @param rawCommands - the value of the `prow-commands` action input
+ */
+async function bodyCommands(context, rawCommands) {
+    const action = context.payload.action;
+    if (action !== 'opened') {
+        platform_platform().log.debug(`body-commands: skipping ${action} action`);
+        return;
+    }
+    const commandConfig = parseCommandConfig(rawCommands);
+    if (commandConfig.length === 0) {
+        platform_platform().log.debug('body-commands: no prow-commands configured');
+        return;
+    }
+    const resolved = bodyCommandContext(context);
+    if (resolved === undefined) {
+        platform_platform().log.debug('body-commands: payload missing issue or pull request');
+        return;
+    }
+    const { errors } = await executeCommands(resolved.context, commandConfig, resolved.body);
+    if (errors.length > 0) {
+        throw new Error(errors.map(error => error.message).join('; '));
+    }
+}
+function parseCommandConfig(raw) {
+    return [...new Set(raw.split(/\s+/).filter(command => command !== '').map(command => canonicalCommand(command.toLowerCase())))];
+}
+function bodyCommandContext(context) {
+    const pullRequest = context.payload.pull_request;
+    if (pullRequest !== undefined) {
+        const body = pullRequest.body ?? '';
+        return {
+            body,
+            context: {
+                // read getter properties explicitly so class-based contexts (such as tests' MockContext) preserve `repo`
+                eventName: context.eventName,
+                repo: context.repo,
+                payload: {
+                    ...context.payload,
+                    issue: {
+                        ...pullRequest,
+                        pull_request: pullRequest,
+                    },
+                    comment: {
+                        id: undefined,
+                        body,
+                        user: pullRequest.user,
+                        html_url: pullRequest.html_url,
+                    },
+                },
+            },
+        };
+    }
+    const issue = context.payload.issue;
+    if (issue !== undefined) {
+        const body = issue.body ?? '';
+        return {
+            body,
+            context: {
+                eventName: context.eventName,
+                repo: context.repo,
+                payload: {
+                    ...context.payload,
+                    comment: {
+                        id: undefined,
+                        body,
+                        user: issue.user,
+                        html_url: issue.html_url,
+                    },
+                },
+            },
+        };
+    }
+    return undefined;
+}
+async function executeCommands(context, commandConfig, commentBody) {
     const results = await Promise.all(commandConfig.map(async (command) => {
         if (!commandForms(command).some(form => hasCommand(form, commentBody))) {
             return 'unmatched';
@@ -47978,16 +48072,8 @@ async function handleIssueComment(context = platform_platform().context()) {
         }
         return new Error(`could not execute ${command}. May not be supported - please refer to docs`);
     }));
-    const failures = results
-        .filter(result => result instanceof Error)
-        .map(commandError => `${new TypeError(`error handling issue comment: ${commandError}`)}`);
-    if (commandConfig.some((command, i) => results[i] !== 'unmatched' && changesLabels(command))) {
-        const alreadyChecked = commandConfig.includes('/check-required-labels') && hasCommand('/check-required-labels', commentBody);
-        failures.push(...await handleIssueComment_sweep(context, alreadyChecked));
-    }
-    if (failures.length > 0) {
-        platform_platform().fail(failures.join('; '));
-    }
+    const errors = results.filter((result) => result instanceof Error);
+    return { results, errors };
 }
 // The bot's own label writes fire no `labeled`/`unlabeled` event, so what those events would
 // trigger runs here, after the commands: the needs-* re-check, then the merge gate.
@@ -48090,8 +48176,13 @@ async function runEventHandlers(event, handlers, context) {
 
 
 
+
+/** runs `/commands` found in the issue body when an issue is opened */
+async function bodyCommandsOnIssue(context) {
+    await bodyCommands(context, platform_platform().inputs.get('prow-commands', { required: false }));
+}
 /** handlers that run on every `issues` event */
-const issueEventHandlers = [requireMatchingLabel];
+const issueEventHandlers = [bodyCommandsOnIssue, requireMatchingLabel];
 /**
  * Dispatches an `issues` event to the registered handlers.
  *
@@ -48157,8 +48248,13 @@ async function onPrLgtm(context) {
 
 
 
-/** handlers that run on every `pull_request` / `pull_request_target` event, in this order, next to the `jobs` input; lgtm binds a hand-applied label and approve applies its label before tide reads them; ok-to-test approves the pending runs of a trusted pull request; cla sets its label before tide reads it */
-const pullRequestHandlers = [requireMatchingLabel, claOnPullRequest, ownersLabel, blunderbuss, lgtmOnPullRequest, approveOnPullRequest, okToTestOnPullRequest, tideOnPullRequest];
+
+/** runs `/commands` found in the pull request body when a pull request is opened */
+async function bodyCommandsOnPullRequest(context) {
+    await bodyCommands(context, platform_platform().inputs.get('prow-commands', { required: false }));
+}
+/** handlers that run on every `pull_request` / `pull_request_target` event, in this order, next to the `jobs` input; body commands run first so `/kind`, `/area`, `/assign`, etc. take effect before `require_matching_label` and `blunderbuss`; lgtm binds a hand-applied label and approve applies its label before tide reads them; ok-to-test approves the pending runs of a trusted pull request; cla sets its label before tide reads it */
+const pullRequestHandlers = [bodyCommandsOnPullRequest, requireMatchingLabel, claOnPullRequest, ownersLabel, blunderbuss, lgtmOnPullRequest, approveOnPullRequest, okToTestOnPullRequest, tideOnPullRequest];
 /**
  * This method handles any pull-request configuration for configured workflows:
  * the registered handlers and the `jobs` input. The `lgtm` job only acts on
