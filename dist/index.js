@@ -46482,9 +46482,11 @@ async function sweepPullRequest(octokit, context, pr, plugins) {
     ];
     const steps = [
         ['require-matching-label', () => enforceRequiredLabels(octokit, context, { issueNumber: pr.number, isPullRequest: true })],
-        ['cla', async () => {
-                await enforceCla(octokit, context, { number: pr.number, sha: pr.head.sha });
-            }],
+        ...(claEnabled()
+            ? [['cla', async () => {
+                        await enforceCla(octokit, context, { number: pr.number, sha: pr.head.sha });
+                    }]]
+            : []),
         ...(hasOwners ? ownersSteps : []),
         ['ok-to-test', () => approveIfTrusted(octokit, context, pr)],
         ['tide', async () => {
@@ -47932,15 +47934,17 @@ async function handleIssueComment(context = platform_platform().context()) {
         return;
     }
     // a comment that is the CLA sign phrase signs, and carries no command; after a signature the
-    // bot's own label write fires no `labeled` event, so the merge gate it would have run runs here
-    const signing = await signFromComment(context).then(async (outcome) => {
-        if (outcome === 'signed') {
-            await tideOnComment(context);
-        }
-        return outcome;
-    }).catch(normalizeError);
+    // bot's own label write fires no `labeled` event, so the post-command sweep runs here
+    const signing = await signFromComment(context).catch(normalizeError);
     if (signing instanceof Error) {
         platform_platform().fail(`error handling issue comment: ${signing}`);
+        return;
+    }
+    if (signing === 'signed') {
+        const failures = await handleIssueComment_sweep(context, false);
+        if (failures.length > 0) {
+            platform_platform().fail(failures.join('; '));
+        }
         return;
     }
     if (signing !== 'ignored') {

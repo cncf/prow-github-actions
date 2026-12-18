@@ -25,7 +25,7 @@ three at a time, each sequentially:
 Step | Reuses | Does | Skipped when
 --- | --- | --- | ---
 1 | [`require_matching_label`](./configuration.md#require_matching_label) | every PR rule, no grace period | no rule is configured
-2 | [`cla`](./configuration.md#cla) | checks the commit authors against the signatures, sets the `cla: yes`/`cla: no` label and the `prow/cla` status | `cla.signatures` is unset
+2 | [`cla`](./configuration.md#cla) | checks the commit authors against the signatures, sets the `cla: yes`/`cla: no` label and the `prow/cla` status | `/check-cla` is not in `prow-commands`, or `cla.signatures` is unset
 3 | [`owners-label`](./labeling.md#labels-from-owners-files) | adds the missing OWNERS `labels:` | the repository has no OWNERS files
 4 | [`blunderbuss`](./configuration.md#blunderbuss) | requests reviewers like `opened` would; honours `ignore_authors` and `ignore_drafts` | no OWNERS files; the PR was created before the window; it has requested reviewers, reviews, or is a draft. With [`blunderbuss.delay`](./configuration.md#blunderbuss): the PR's review clock did not start inside the window shifted back by `delay`; it has requested reviewers or teams, or reviews
 5 | [`approve`](./commands.md#approve) | recomputes `approved` and the notifier | no OWNERS files
