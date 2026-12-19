@@ -167,4 +167,47 @@ describe('dist/index.js issue and pull request body commands', () => {
     expect(result.errors.some(e => e.includes('error handling pull_request event: commenter is not authorized to remove a label'))).toBe(true)
     expect(gh.requestsMatching('POST', /\/issues\/1\/labels$/)[0].body).toEqual({ labels: ['do-not-merge/hold'] })
   })
+
+  it('issues opened: ignores commands inside HTML comments from templates', async () => {
+    gh.route('GET', '/repos/Codertocat/.project/contents/prow.yaml', {
+      status: 200,
+      body: yamlFile('labels:\n  kind: [bug, feature]\nrequire_matching_label:\n  - regexp: ^kind/\n    missing_label: needs-kind\n'),
+    })
+    gh.route('GET', `${repo}/labels`, repoLabels('kind/bug', 'kind/feature', 'needs-kind'))
+    let applied: string[] = []
+    gh.route('POST', `${repo}/issues/1/labels`, (req) => {
+      const { labels } = req.body as { labels: string[] }
+      applied = [...new Set([...applied, ...labels])]
+      return { status: 200, body: applied.map(name => ({ name })) }
+    })
+    gh.route('GET', `${repo}/issues/1`, () => ({ status: 200, body: { labels: applied.map(name => ({ name })) } }))
+
+    const result = await runBundle({
+      eventName: 'issues',
+      payload: issueOpened('<!-- /kind bug -->\n<!--\n/kind bug\n-->\n/kind feature'),
+      inputs: { ...token, 'prow-commands': '/kind' },
+      apiUrl: gh.url,
+    })
+
+    expect(result.status, result.stdout).toBe(0)
+    expect(result.errors).toEqual([])
+    expect(applied).toEqual(['kind/feature'])
+  })
+
+  it('pull_request opened with /close: skips later plugins after closing', async () => {
+    gh.route('PATCH', `${repo}/issues/1`, { status: 200, body: { state: 'closed' } })
+
+    const result = await runBundle({
+      eventName: 'pull_request',
+      payload: pullOpened('/close'),
+      inputs: { ...token, 'prow-commands': '/close' },
+      apiUrl: gh.url,
+    })
+
+    expect(result.status, result.stdout).toBe(0)
+    expect(result.errors).toEqual([])
+    expect(gh.requestsMatching('PATCH', /\/issues\/1$/)[0].body).toEqual({ state: 'closed' })
+    expect(gh.requestsMatching('POST', /\/labels$/)).toEqual([])
+    expect(gh.requestsMatching('POST', /\/requested_reviewers$/)).toEqual([])
+  })
 })

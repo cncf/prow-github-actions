@@ -13,6 +13,7 @@ import { checkCla, signFromComment } from '../plugins/cla'
 import { checkRequiredLabels } from '../plugins/requireMatchingLabel'
 import { tideOnComment } from '../plugins/tide'
 import { hasCommand } from '../utils/command'
+import { StopHandlersError } from '../utils/events'
 import { approve } from './approve'
 import { assign } from './assign'
 import { cc } from './cc'
@@ -170,7 +171,7 @@ export async function handleIssueComment(context: Context = platform().context()
  * @param context - the github actions event context
  * @param rawCommands - the value of the `prow-commands` action input
  */
-export async function bodyCommands(context: Context, rawCommands: string): Promise<void> {
+export async function bodyCommands(context: Context, rawCommands: string): Promise<void | 'stop'> {
   const action: string | undefined = context.payload.action
   if (action !== 'opened') {
     platform().log.debug(`body-commands: skipping ${action} action`)
@@ -189,9 +190,15 @@ export async function bodyCommands(context: Context, rawCommands: string): Promi
     return
   }
 
-  const { errors } = await executeCommands(resolved.context, commandConfig, resolved.body)
+  const { results, errors } = await executeCommands(resolved.context, commandConfig, resolved.body)
+  const closeIndex = commandConfig.indexOf('/close')
+  const closed = closeIndex !== -1 && results[closeIndex] !== 'unmatched' && !(results[closeIndex] instanceof Error)
   if (errors.length > 0) {
-    throw new Error(errors.map(error => error.message).join('; '))
+    const message = errors.map(error => error.message).join('; ')
+    throw closed ? new StopHandlersError(message) : new Error(message)
+  }
+  if (closed) {
+    return 'stop'
   }
 }
 

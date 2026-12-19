@@ -8,8 +8,8 @@ import { requireMatchingLabel } from '../plugins/requireMatchingLabel'
 import { runEventHandlers } from '../utils/events'
 
 /** runs `/commands` found in the issue body when an issue is opened */
-export async function bodyCommandsOnIssue(context: Context): Promise<void> {
-  await bodyCommands(context, platform().inputs.get('prow-commands', { required: false }))
+export async function bodyCommandsOnIssue(context: Context): Promise<void | 'stop'> {
+  return await bodyCommands(context, platform().inputs.get('prow-commands', { required: false }))
 }
 
 /** handlers that run on every `issues` event */

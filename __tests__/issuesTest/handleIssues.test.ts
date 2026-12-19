@@ -161,4 +161,72 @@ describe('handleIssues', () => {
     await expect(observeLabel.body()).resolves.toEqual({ labels: ['do-not-merge/hold'] })
     expect(setFailed).toHaveBeenCalledWith(expect.stringContaining('error handling issues event: commenter is not authorized to remove a label'))
   })
+
+  it('stops subsequent opened handlers when a body /close closes the issue', async () => {
+    utils.setupActionsEnv('/close')
+    const later = vi.fn().mockResolvedValue(undefined)
+    issueEventHandlers.push(bodyCommandsOnIssue, later)
+    const repoUrl = `${utils.api}/repos/Codertocat/Hello-World`
+    const observePatch = new utils.ObserveRequest()
+    server.use(
+      ...utils.noOrgOrRepoConfigExcept(),
+      http.patch(`${repoUrl}/issues/1`, utils.mockResponse(200, { state: 'closed' }, observePatch)),
+    )
+
+    const event = structuredClone(issuesLabeledEvent)
+    event.action = 'opened'
+    event.issue.body = '/close'
+    const setFailed = vi.spyOn(core, 'setFailed').mockImplementation(() => {})
+
+    await handleIssues(new utils.MockContext(event))
+
+    await expect(observePatch.body()).resolves.toEqual({ state: 'closed' })
+    expect(later).not.toHaveBeenCalled()
+    expect(setFailed).not.toHaveBeenCalled()
+  })
+
+  it('still stops subsequent opened handlers when /close succeeds alongside another failing command', async () => {
+    utils.setupActionsEnv('/close /remove')
+    const later = vi.fn().mockResolvedValue(undefined)
+    issueEventHandlers.push(bodyCommandsOnIssue, later)
+    const repoUrl = `${utils.api}/repos/Codertocat/Hello-World`
+    const observePatch = new utils.ObserveRequest()
+    server.use(
+      ...utils.noOrgOrRepoConfigExcept(),
+      http.get(`${repoUrl}/collaborators/Codertocat`, utils.mockResponse(404, { message: 'Not Found' })),
+      http.patch(`${repoUrl}/issues/1`, utils.mockResponse(200, { state: 'closed' }, observePatch)),
+    )
+
+    const event = structuredClone(issuesLabeledEvent)
+    event.action = 'opened'
+    event.issue.body = '/close\n/remove foo'
+    const setFailed = vi.spyOn(core, 'setFailed').mockImplementation(() => {})
+
+    await handleIssues(new utils.MockContext(event))
+
+    await expect(observePatch.body()).resolves.toEqual({ state: 'closed' })
+    expect(later).not.toHaveBeenCalled()
+    expect(setFailed).toHaveBeenCalledWith(expect.stringContaining('commenter is not authorized to remove a label'))
+  })
+
+  it('continues subsequent handlers when /close fails', async () => {
+    utils.setupActionsEnv('/close')
+    const later = vi.fn().mockResolvedValue(undefined)
+    issueEventHandlers.push(bodyCommandsOnIssue, later)
+    const repoUrl = `${utils.api}/repos/Codertocat/Hello-World`
+    server.use(
+      ...utils.noOrgOrRepoConfigExcept(),
+      http.patch(`${repoUrl}/issues/1`, utils.mockResponse(500, { message: 'boom' })),
+    )
+
+    const event = structuredClone(issuesLabeledEvent)
+    event.action = 'opened'
+    event.issue.body = '/close'
+    const setFailed = vi.spyOn(core, 'setFailed').mockImplementation(() => {})
+
+    await handleIssues(new utils.MockContext(event))
+
+    expect(later).toHaveBeenCalledTimes(1)
+    expect(setFailed).toHaveBeenCalledWith(expect.stringContaining('could not close issue'))
+  })
 })

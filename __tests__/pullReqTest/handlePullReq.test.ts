@@ -298,3 +298,26 @@ it('runs body commands on fork pull_request_target opened but ignores null body 
   await expect(observeHold.body()).resolves.toEqual({ labels: ['do-not-merge/hold'] })
   expect(setFailed).not.toHaveBeenCalled()
 })
+
+it('stops subsequent opened handlers when a PR body /close closes the pull request', async () => {
+  utils.setupActionsEnv('/close')
+  const later = vi.fn().mockResolvedValue(undefined)
+  pullRequestHandlers.push(bodyCommandsOnPullRequest, later)
+  const repoUrl = `${utils.api}/repos/Codertocat/Hello-World`
+  const observePatch = new utils.ObserveRequest()
+  server.use(
+    ...utils.noOrgOrRepoConfigExcept(),
+    http.patch(`${repoUrl}/issues/1`, utils.mockResponse(200, { state: 'closed' }, observePatch)),
+  )
+
+  const event = structuredClone(prOpenedEvent)
+  event.action = 'opened'
+  event.pull_request.body = '/close'
+  const setFailed = vi.spyOn(core, 'setFailed').mockImplementation(() => {})
+
+  await handlePullReq(new utils.MockContext(event))
+
+  await expect(observePatch.body()).resolves.toEqual({ state: 'closed' })
+  expect(later).not.toHaveBeenCalled()
+  expect(setFailed).not.toHaveBeenCalled()
+})

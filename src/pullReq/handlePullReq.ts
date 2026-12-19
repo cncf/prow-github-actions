@@ -16,8 +16,8 @@ import { runEventHandlers, skipReadOnlyForkRun } from '../utils/events'
 import { onPrLgtm } from './onPrLgtm'
 
 /** runs `/commands` found in the pull request body when a pull request is opened */
-export async function bodyCommandsOnPullRequest(context: Context): Promise<void> {
-  await bodyCommands(context, platform().inputs.get('prow-commands', { required: false }))
+export async function bodyCommandsOnPullRequest(context: Context): Promise<void | 'stop'> {
+  return await bodyCommands(context, platform().inputs.get('prow-commands', { required: false }))
 }
 
 /** handlers that run on every `pull_request` / `pull_request_target` event, in this order, next to the `jobs` input; body commands run first so `/kind`, `/area`, `/assign`, etc. take effect before `require_matching_label` and `blunderbuss`; lgtm binds a hand-applied label and approve applies its label before tide reads them; ok-to-test approves the pending runs of a trusted pull request; cla sets its label before tide reads it */

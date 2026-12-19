@@ -43376,15 +43376,18 @@ const fenceLine = /^ {0,3}(`{3,}(?!`)|~{3,}(?!~))(.*)$/;
 /**
  * commandLines returns the lines of the body that can carry a command:
  * everything except Markdown code (fenced ``` / ~~~ blocks and indented code)
+ * and complete HTML comments (`<!-- ... -->`).
  *
  * @param body - the full body of the comment
  */
 function commandLines(body) {
     const visible = [];
+    const lines = splitLines(body);
     let fence;
     let inIndentedCode = false;
     let afterBlockBoundary = true;
-    for (const line of splitLines(body)) {
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
         if (fence) {
             if (closesFence(line, fence)) {
                 fence = undefined;
@@ -43410,9 +43413,47 @@ function commandLines(body) {
             fence = opener;
             continue;
         }
-        visible.push(line);
+        const stripped = stripCompleteHtmlComments(lines, i);
+        i = stripped.endLine;
+        if (stripped.hadComment && stripped.text.trim() === '') {
+            afterBlockBoundary = true;
+            continue;
+        }
+        visible.push(stripped.text);
     }
     return visible;
+}
+function stripCompleteHtmlComments(lines, startLine) {
+    let line = startLine;
+    let col = 0;
+    let text = '';
+    let hadComment = false;
+    while (line < lines.length) {
+        const open = lines[line].indexOf('<!--', col);
+        if (open === -1) {
+            text += lines[line].slice(col);
+            break;
+        }
+        const close = findCommentEnd(lines, line, open + 4);
+        if (!close) {
+            text += lines[line].slice(col);
+            break;
+        }
+        hadComment = true;
+        text += lines[line].slice(col, open);
+        line = close.line;
+        col = close.col + 3;
+    }
+    return { text, endLine: line, hadComment };
+}
+function findCommentEnd(lines, startLine, startCol) {
+    for (let line = startLine; line < lines.length; line++) {
+        const col = lines[line].indexOf('-->', line === startLine ? startCol : 0);
+        if (col !== -1) {
+            return { line, col };
+        }
+    }
+    return undefined;
 }
 function fenceOpener(line) {
     const match = fenceLine.exec(line);
@@ -47081,6 +47122,74 @@ async function remove(context = platform_platform().context()) {
     await removeLabels(octokit, context, issueNumber, toRemove);
 }
 
+;// CONCATENATED MODULE: ./lib/utils/events.js
+
+/**
+ * Thrown when a handler has already ended the item (for example via `/close`)
+ * and also needs to report a failure, so later handlers skip the stale payload.
+ */
+class StopHandlersError extends Error {
+}
+const readOnlyForkEvents = new Set(['pull_request', 'pull_request_review']);
+/**
+ * skipReadOnlyForkRun reports, with a notice, whether this run cannot write:
+ * GitHub gives `pull_request` and `pull_request_review` runs for a pull
+ * request from a fork a read-only GITHUB_TOKEN (`pull_request_target` and
+ * same-repository pull requests get a write token). The `sweep` job covers
+ * those pull requests instead. A platform whose token can write on fork pull
+ * requests, such as a GitHub App, never skips.
+ *
+ * @param context - the github context of the current action event
+ */
+function skipReadOnlyForkRun(context) {
+    if (!platform_platform().capabilities().readOnlyForkToken || !readOnlyForkEvents.has(context.eventName)) {
+        return false;
+    }
+    const headRepo = context.payload.pull_request?.head?.repo;
+    const base = context.payload.repository?.full_name;
+    if (typeof base !== 'string') {
+        return false;
+    }
+    // a deleted fork leaves `head.repo` null; GitHub still hands the run a read-only token
+    if (headRepo !== null) {
+        const head = context.payload.pull_request?.head?.repo?.full_name;
+        if (typeof head !== 'string' || head.toLowerCase() === base.toLowerCase()) {
+            return false;
+        }
+    }
+    platform_platform().log.notice(`fork pull request under ${context.eventName}: the token is read-only; the sweep job handles it`);
+    return true;
+}
+/**
+ * Runs every registered handler for an event, one after the other in
+ * registration order, and fails the run once with the collected rejections.
+ * The order matters: a handler that applies a label (approve) must finish
+ * before the one that reads the labels (tide).
+ *
+ * @param event - the github event name
+ * @param handlers - the registry to run
+ * @param context - the github context of the current action event
+ */
+async function runEventHandlers(event, handlers, context) {
+    const errors = [];
+    for (const handler of handlers) {
+        try {
+            if (await handler(context) === 'stop') {
+                break;
+            }
+        }
+        catch (e) {
+            errors.push(e instanceof Error ? e : new Error(String(e)));
+            if (e instanceof StopHandlersError) {
+                break;
+            }
+        }
+    }
+    if (errors.length > 0) {
+        platform_platform().fail(`error handling ${event} event: ${errors.map(e => e.message).join('; ')}`);
+    }
+}
+
 ;// CONCATENATED MODULE: ./lib/issueComment/approve.js
 
 
@@ -47942,6 +48051,7 @@ async function removeSelfReviewReq(octokit, context, pullNum, user) {
 
 
 
+
 // hand-written commands; looked up lazily so the module bindings stay spy-able
 const handlers = {
     '/assign': context => assign_assign(context),
@@ -48081,9 +48191,15 @@ async function bodyCommands(context, rawCommands) {
         platform_platform().log.debug('body-commands: payload missing issue or pull request');
         return;
     }
-    const { errors } = await executeCommands(resolved.context, commandConfig, resolved.body);
+    const { results, errors } = await executeCommands(resolved.context, commandConfig, resolved.body);
+    const closeIndex = commandConfig.indexOf('/close');
+    const closed = closeIndex !== -1 && results[closeIndex] !== 'unmatched' && !(results[closeIndex] instanceof Error);
     if (errors.length > 0) {
-        throw new Error(errors.map(error => error.message).join('; '));
+        const message = errors.map(error => error.message).join('; ');
+        throw closed ? new StopHandlersError(message) : new Error(message);
+    }
+    if (closed) {
+        return 'stop';
     }
 }
 function parseCommandConfig(raw) {
@@ -48202,63 +48318,6 @@ function normalizeError(error) {
     return error instanceof Error ? error : new Error(String(error));
 }
 
-;// CONCATENATED MODULE: ./lib/utils/events.js
-
-const readOnlyForkEvents = new Set(['pull_request', 'pull_request_review']);
-/**
- * skipReadOnlyForkRun reports, with a notice, whether this run cannot write:
- * GitHub gives `pull_request` and `pull_request_review` runs for a pull
- * request from a fork a read-only GITHUB_TOKEN (`pull_request_target` and
- * same-repository pull requests get a write token). The `sweep` job covers
- * those pull requests instead. A platform whose token can write on fork pull
- * requests, such as a GitHub App, never skips.
- *
- * @param context - the github context of the current action event
- */
-function skipReadOnlyForkRun(context) {
-    if (!platform_platform().capabilities().readOnlyForkToken || !readOnlyForkEvents.has(context.eventName)) {
-        return false;
-    }
-    const headRepo = context.payload.pull_request?.head?.repo;
-    const base = context.payload.repository?.full_name;
-    if (typeof base !== 'string') {
-        return false;
-    }
-    // a deleted fork leaves `head.repo` null; GitHub still hands the run a read-only token
-    if (headRepo !== null) {
-        const head = context.payload.pull_request?.head?.repo?.full_name;
-        if (typeof head !== 'string' || head.toLowerCase() === base.toLowerCase()) {
-            return false;
-        }
-    }
-    platform_platform().log.notice(`fork pull request under ${context.eventName}: the token is read-only; the sweep job handles it`);
-    return true;
-}
-/**
- * Runs every registered handler for an event, one after the other in
- * registration order, and fails the run once with the collected rejections.
- * The order matters: a handler that applies a label (approve) must finish
- * before the one that reads the labels (tide).
- *
- * @param event - the github event name
- * @param handlers - the registry to run
- * @param context - the github context of the current action event
- */
-async function runEventHandlers(event, handlers, context) {
-    const errors = [];
-    for (const handler of handlers) {
-        try {
-            await handler(context);
-        }
-        catch (e) {
-            errors.push(e instanceof Error ? e : new Error(String(e)));
-        }
-    }
-    if (errors.length > 0) {
-        platform_platform().fail(`error handling ${event} event: ${errors.map(e => e.message).join('; ')}`);
-    }
-}
-
 ;// CONCATENATED MODULE: ./lib/issues/handleIssues.js
 
 
@@ -48266,7 +48325,7 @@ async function runEventHandlers(event, handlers, context) {
 
 /** runs `/commands` found in the issue body when an issue is opened */
 async function bodyCommandsOnIssue(context) {
-    await bodyCommands(context, platform_platform().inputs.get('prow-commands', { required: false }));
+    return await bodyCommands(context, platform_platform().inputs.get('prow-commands', { required: false }));
 }
 /** handlers that run on every `issues` event */
 const issueEventHandlers = [bodyCommandsOnIssue, requireMatchingLabel];
@@ -48338,7 +48397,7 @@ async function onPrLgtm(context) {
 
 /** runs `/commands` found in the pull request body when a pull request is opened */
 async function bodyCommandsOnPullRequest(context) {
-    await bodyCommands(context, platform_platform().inputs.get('prow-commands', { required: false }));
+    return await bodyCommands(context, platform_platform().inputs.get('prow-commands', { required: false }));
 }
 /** handlers that run on every `pull_request` / `pull_request_target` event, in this order, next to the `jobs` input; body commands run first so `/kind`, `/area`, `/assign`, etc. take effect before `require_matching_label` and `blunderbuss`; lgtm binds a hand-applied label and approve applies its label before tide reads them; ok-to-test approves the pending runs of a trusted pull request; cla sets its label before tide reads it */
 const pullRequestHandlers = [bodyCommandsOnPullRequest, requireMatchingLabel, claOnPullRequest, ownersLabel, blunderbuss, lgtmOnPullRequest, approveOnPullRequest, okToTestOnPullRequest, tideOnPullRequest];

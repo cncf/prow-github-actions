@@ -492,3 +492,45 @@ describe('hasExactArgs', () => {
     expect(hasExactArgs('/lgtm', 'please /lgtm cancel', 'cancel')).toBe(false)
   })
 })
+
+describe('html comments', () => {
+  it('ignores single-line HTML comments containing commands', () => {
+    expect(hasCommand('/kind', '<!-- /kind bug -->')).toBe(false)
+    expect(hasCommand('/kind', '  <!-- /kind bug -->  ')).toBe(false)
+    expect(getCommandArgs('/kind', '<!-- /kind bug -->\n/kind feature')).toEqual(['feature'])
+  })
+
+  it('ignores multi-line HTML comments containing commands', () => {
+    const body = '<!--\n/kind bug\n/assign @alice\n-->\n/kind feature'
+
+    expect(hasCommand('/kind', body)).toBe(true)
+    expect(getCommandArgs('/kind', body)).toEqual(['feature'])
+    expect(hasCommand('/assign', body)).toBe(false)
+  })
+
+  it('keeps commands outside inline HTML comments on the same line', () => {
+    expect(getCommandArgs('/kind', '<!-- hint -->/kind bug<!-- tail -->')).toEqual(['bug'])
+    expect(getCommandArgs('/kind', '/kind bug <!-- hint -->')).toEqual(['bug'])
+  })
+
+  it('does not let a fence inside a complete HTML comment swallow later commands', () => {
+    const body = '<!--\n```\n/kind bug\n-->\n/kind feature'
+
+    expect(getCommandArgs('/kind', body)).toEqual(['feature'])
+  })
+
+  it('does not swallow later commands on an unclosed HTML comment opener', () => {
+    expect(getCommandArgs('/kind', '<!-- unclosed\n/kind feature')).toEqual(['feature'])
+    expect(getCommandArgs('/kind', '<!-->\n/kind feature')).toEqual(['feature'])
+    expect(hasCommand('/kind', '<!-- unclosed\n```\n/kind bug\n```')).toBe(false)
+  })
+
+  it('does not let an HTML comment opener inside code swallow later commands', () => {
+    expect(hasCommand('/kind', '```\n<!--\n```\n/kind feature\n-->')).toBe(true)
+    expect(getCommandArgs('/kind', '    <!--\n\n/kind feature\n-->')).toEqual(['feature'])
+  })
+
+  it('treats an indented line right after a closed HTML comment as indented code', () => {
+    expect(hasCommand('/approve', 'text\n<!-- /kind bug -->\n    /approve')).toBe(false)
+  })
+})
