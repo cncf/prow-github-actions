@@ -13,6 +13,7 @@ import { checkCla, signFromComment } from '../plugins/cla'
 import { checkRequiredLabels } from '../plugins/requireMatchingLabel'
 import { tideOnComment } from '../plugins/tide'
 import { hasCommand } from '../utils/command'
+import { StopHandlersError } from '../utils/events'
 import { approve } from './approve'
 import { assign } from './assign'
 import { cc } from './cc'
@@ -134,9 +135,7 @@ export async function handleIssueComment(context: Context = platform().context()
     return
   }
 
-  const commandConfig = [...new Set(
-    platform().inputs.get('prow-commands', { required: false }).split(/\s+/).filter(command => command !== '').map(command => canonicalCommand(command.toLowerCase())),
-  )]
+  const commandConfig = parseCommandConfig(platform().inputs.get('prow-commands', { required: false }))
   // GitHub allows an empty comment, whose body arrives as null
   const commentBody: string = context.payload.comment?.body ?? ''
 
@@ -147,6 +146,124 @@ export async function handleIssueComment(context: Context = platform().context()
     return
   }
 
+  const { results, errors } = await executeCommands(context, commandConfig, commentBody)
+
+  const failures: string[] = errors
+    .map(commandError => `${new TypeError(`error handling issue comment: ${commandError}`)}`)
+
+  if (commandConfig.some((command, i) => results[i] !== 'unmatched' && changesLabels(command))) {
+    const alreadyChecked = commandConfig.includes('/check-required-labels') && hasCommand('/check-required-labels', commentBody)
+    failures.push(...await sweep(context, alreadyChecked))
+  }
+
+  if (failures.length > 0) {
+    platform().fail(failures.join('; '))
+  }
+}
+
+/**
+ * bodyCommands runs the configured `/commands` found in the body when an issue
+ * or pull request is `opened`. Editing later or reopening is ignored so old
+ * body text cannot replay commands; an empty `prow-commands` input is a no-op
+ * because workflows may subscribe to `issues` or `pull_request` for plugins
+ * or jobs alone.
+ *
+ * @param context - the github actions event context
+ * @param rawCommands - the value of the `prow-commands` action input
+ */
+export async function bodyCommands(context: Context, rawCommands: string): Promise<void | 'stop'> {
+  const action: string | undefined = context.payload.action
+  if (action !== 'opened') {
+    platform().log.debug(`body-commands: skipping ${action} action`)
+    return
+  }
+
+  const commandConfig = parseCommandConfig(rawCommands)
+  if (commandConfig.length === 0) {
+    platform().log.debug('body-commands: no prow-commands configured')
+    return
+  }
+
+  const resolved = bodyCommandContext(context)
+  if (resolved === undefined) {
+    platform().log.debug('body-commands: payload missing issue or pull request')
+    return
+  }
+
+  const { results, errors } = await executeCommands(resolved.context, commandConfig, resolved.body)
+  const closeIndex = commandConfig.indexOf('/close')
+  const closed = closeIndex !== -1 && results[closeIndex] !== 'unmatched' && !(results[closeIndex] instanceof Error)
+  if (errors.length > 0) {
+    const message = errors.map(error => error.message).join('; ')
+    throw closed ? new StopHandlersError(message) : new Error(message)
+  }
+  if (closed) {
+    return 'stop'
+  }
+}
+
+function parseCommandConfig(raw: string): string[] {
+  return [...new Set(
+    raw.split(/\s+/).filter(command => command !== '').map(command => canonicalCommand(command.toLowerCase())),
+  )]
+}
+
+function bodyCommandContext(context: Context): { context: Context, body: string } | undefined {
+  const pullRequest = context.payload.pull_request
+  if (pullRequest !== undefined) {
+    const body = pullRequest.body ?? ''
+    return {
+      body,
+      context: {
+        // read getter properties explicitly so class-based contexts (such as tests' MockContext) preserve `repo`
+        eventName: context.eventName,
+        repo: context.repo,
+        payload: {
+          ...context.payload,
+          issue: {
+            ...pullRequest,
+            pull_request: pullRequest,
+          },
+          comment: {
+            id: undefined as unknown as number,
+            body,
+            user: pullRequest.user,
+            html_url: pullRequest.html_url,
+          },
+        },
+      },
+    }
+  }
+
+  const issue = context.payload.issue
+  if (issue !== undefined) {
+    const body = issue.body ?? ''
+    return {
+      body,
+      context: {
+        eventName: context.eventName,
+        repo: context.repo,
+        payload: {
+          ...context.payload,
+          comment: {
+            id: undefined as unknown as number,
+            body,
+            user: issue.user,
+            html_url: issue.html_url,
+          },
+        },
+      },
+    }
+  }
+
+  return undefined
+}
+
+async function executeCommands(
+  context: Context,
+  commandConfig: string[],
+  commentBody: string,
+): Promise<{ results: CommandResult[], errors: Error[] }> {
   const results = await Promise.all(
     commandConfig.map(async (command): Promise<CommandResult> => {
       if (!commandForms(command).some(form => hasCommand(form, commentBody))) {
@@ -178,18 +295,8 @@ export async function handleIssueComment(context: Context = platform().context()
     }),
   )
 
-  const failures: string[] = results
-    .filter(result => result instanceof Error)
-    .map(commandError => `${new TypeError(`error handling issue comment: ${commandError}`)}`)
-
-  if (commandConfig.some((command, i) => results[i] !== 'unmatched' && changesLabels(command))) {
-    const alreadyChecked = commandConfig.includes('/check-required-labels') && hasCommand('/check-required-labels', commentBody)
-    failures.push(...await sweep(context, alreadyChecked))
-  }
-
-  if (failures.length > 0) {
-    platform().fail(failures.join('; '))
-  }
+  const errors = results.filter((result): result is Error => result instanceof Error)
+  return { results, errors }
 }
 
 type CommandResult = 'unmatched' | void | Error

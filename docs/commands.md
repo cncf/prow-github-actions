@@ -4,7 +4,7 @@ These docs describe `main`; the latest release is `v3.5.0` ([releasing](./releas
 
 ## Command syntax
 
-- A command must start a line of the comment; leading whitespace is allowed. A command mentioned mid-sentence is ignored.
+- A command must start a line of the comment or the opening issue / pull request body; leading whitespace is allowed. A command mentioned mid-sentence is ignored.
 - Commands and their keywords (`cancel`, `clear`, `not-planned`) are case-insensitive: `/LGTM cancel` works.
 - **Label values** are matched case-insensitively against the prow configuration ([configuration](./configuration.md), [labeling](./labeling.md)) and applied with the casing written in the file: `/kind Bug` adds `kind/bug`.
 - Commands inside Markdown code (fenced ``` / ~~~ blocks, indented code, inline `code`) and blockquotes are ignored.

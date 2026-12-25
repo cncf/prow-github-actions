@@ -1,7 +1,13 @@
 import type { Context } from './context'
 import { platform } from '../platform'
 
-export type EventHandler = (context: Context) => Promise<void>
+export type EventHandler = (context: Context) => Promise<void | 'stop'>
+
+/**
+ * Thrown when a handler has already ended the item (for example via `/close`)
+ * and also needs to report a failure, so later handlers skip the stale payload.
+ */
+export class StopHandlersError extends Error {}
 
 const readOnlyForkEvents = new Set(['pull_request', 'pull_request_review'])
 
@@ -51,10 +57,15 @@ export async function runEventHandlers(event: string, handlers: EventHandler[], 
   const errors: Error[] = []
   for (const handler of handlers) {
     try {
-      await handler(context)
+      if (await handler(context) === 'stop') {
+        break
+      }
     }
     catch (e: unknown) {
       errors.push(e instanceof Error ? e : new Error(String(e)))
+      if (e instanceof StopHandlersError) {
+        break
+      }
     }
   }
 

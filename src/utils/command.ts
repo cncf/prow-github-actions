@@ -93,16 +93,19 @@ const fenceLine = /^ {0,3}(`{3,}(?!`)|~{3,}(?!~))(.*)$/
 /**
  * commandLines returns the lines of the body that can carry a command:
  * everything except Markdown code (fenced ``` / ~~~ blocks and indented code)
+ * and complete HTML comments (`<!-- ... -->`).
  *
  * @param body - the full body of the comment
  */
 export function commandLines(body: string): string[] {
   const visible: string[] = []
+  const lines = splitLines(body)
   let fence: Fence | undefined
   let inIndentedCode = false
   let afterBlockBoundary = true
 
-  for (const line of splitLines(body)) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
     if (fence) {
       if (closesFence(line, fence)) {
         fence = undefined
@@ -132,10 +135,59 @@ export function commandLines(body: string): string[] {
       continue
     }
 
-    visible.push(line)
+    const stripped = stripCompleteHtmlComments(lines, i)
+    i = stripped.endLine
+    if (stripped.hadComment && stripped.text.trim() === '') {
+      afterBlockBoundary = true
+      continue
+    }
+    visible.push(stripped.text)
   }
 
   return visible
+}
+
+function stripCompleteHtmlComments(
+  lines: string[],
+  startLine: number,
+): { text: string, endLine: number, hadComment: boolean } {
+  let line = startLine
+  let col = 0
+  let text = ''
+  let hadComment = false
+
+  while (line < lines.length) {
+    const open = lines[line].indexOf('<!--', col)
+    if (open === -1) {
+      text += lines[line].slice(col)
+      break
+    }
+    const close = findCommentEnd(lines, line, open + 4)
+    if (!close) {
+      text += lines[line].slice(col)
+      break
+    }
+    hadComment = true
+    text += lines[line].slice(col, open)
+    line = close.line
+    col = close.col + 3
+  }
+
+  return { text, endLine: line, hadComment }
+}
+
+function findCommentEnd(
+  lines: string[],
+  startLine: number,
+  startCol: number,
+): { line: number, col: number } | undefined {
+  for (let line = startLine; line < lines.length; line++) {
+    const col = lines[line].indexOf('-->', line === startLine ? startCol : 0)
+    if (col !== -1) {
+      return { line, col }
+    }
+  }
+  return undefined
 }
 
 function fenceOpener(line: string): Fence | undefined {
