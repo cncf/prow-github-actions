@@ -1,4 +1,4 @@
-FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS build
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
@@ -7,7 +7,7 @@ COPY src ./src
 # the server bundle only; the action and the Worker have their own builds and type checks in CI
 RUN npx tsc --noEmit && npm run pack:server
 
-FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 LABEL org.opencontainers.image.source="https://github.com/cncf/prow-github-actions" \
       org.opencontainers.image.description="Prow-style chat-ops for GitHub, as a GitHub App" \
       org.opencontainers.image.licenses="MIT"
