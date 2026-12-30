@@ -31,6 +31,8 @@ Commands | Policy | Description
 `/milestone milestone-name` | Collaborators | Adds issue / PR to an existing milestone. With no title the run fails. An unknown title fails the run with the list of available milestones
 `/milestone clear` | Collaborators | Removes the issue / PR from its milestone
 `/retitle some new title` | Collaborators | Renames the issue / PR. No title, or one longer than 256 characters, fails the run without renaming
+`/draft` | PR author or Collaborators | Converts an open pull request to draft
+`/ready` | PR author or Collaborators | Marks a draft pull request ready for review
 `/meow` | anyone | replies with a random cat image from [the cat API](https://thecatapi.com)
 `/label-sync` | Collaborators | runs the [label-sync job](./cron-jobs.md) on the repository and replies with what it created and updated; the equivalent of *Run workflow* for the [GitHub App](./github-app.md), which has no button
 `/check-cla` | anyone | re-checks the open PR's commit authors against the [CLA signatures](./configuration.md#cla), for instance after a signature was added by hand (signing itself is not a command: an author comments the [sign phrase](./configuration.md#signing)): sets `cla: yes` or `cla: no` and the `prow/cla` status, then re-runs the merge gate. Replies when no `cla.signatures` is configured. No `/remove-` form
@@ -82,6 +84,8 @@ Failure behaviour differs per command:
 
 - `/close`, `/reopen`, `/retitle` and a self `/assign` fail the run with `<user> is not authorized to ...`.
 - `/lock`, `/remove` and `/milestone` fail the run.
+- `/draft` and `/ready` fail the run unless the commenter is the pull request author or a collaborator.
+- `/draft` and `/ready` cannot be used together in the same comment.
 - `/lgtm`, `/approve`, `/retest`, `/test` and `/ok-to-test` reply with a comment and fail the run.
   On a repository without OWNERS files the message is `<user> is not a org member or collaborator`,
   or `<user> is not a org member, collaborator or listed in authorization.users` under
