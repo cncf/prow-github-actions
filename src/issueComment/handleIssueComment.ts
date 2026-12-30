@@ -17,6 +17,7 @@ import { approve } from './approve'
 import { assign } from './assign'
 import { cc } from './cc'
 import { close } from './close'
+import { draft, ready } from './draft'
 import { labelSyncCommand } from './labelSync'
 import { lock } from './lock'
 import { meow } from './meow'
@@ -39,6 +40,8 @@ const handlers: Record<string, (context: Context) => Promise<void>> = {
   '/hold': context => hold(context),
   '/lgtm': context => lgtm(context),
   '/close': context => close(context),
+  '/draft': context => draft(context),
+  '/ready': context => ready(context),
   '/lock': context => lock(context),
   '/reopen': context => reopen(context),
   '/milestone': context => milestone(context),

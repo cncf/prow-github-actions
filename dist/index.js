@@ -47422,6 +47422,77 @@ async function close_close(context = platform_platform().context()) {
     }
 }
 
+;// CONCATENATED MODULE: ./lib/issueComment/draft.js
+
+
+
+
+const convertToDraftMutation = `
+  mutation ConvertPullRequestToDraft($id: ID!) {
+    convertPullRequestToDraft(input: {pullRequestId: $id}) {
+      pullRequest { id isDraft }
+    }
+  }
+`;
+const readyForReviewMutation = `
+  mutation MarkPullRequestReadyForReview($id: ID!) {
+    markPullRequestReadyForReview(input: {pullRequestId: $id}) {
+      pullRequest { id isDraft }
+    }
+  }
+`;
+async function setDraftState(context, ready) {
+    const octokit = newOctokitFromInputs();
+    const issueNumber = context.payload.issue?.number;
+    const commentBody = context.payload.comment?.body ?? '';
+    const commenterId = context.payload.comment?.user?.login;
+    if (issueNumber === undefined) {
+        throw new Error('github context payload missing issue number');
+    }
+    if (context.payload.issue?.pull_request === undefined) {
+        throw new Error(`/${ready ? 'ready' : 'draft'} only applies to pull requests`);
+    }
+    if (commenterId === undefined) {
+        throw new Error('github context payload missing comment user');
+    }
+    const command = ready ? '/ready' : '/draft';
+    if (getLineArgs(command, commentBody) !== '') {
+        throw new Error(`/${ready ? 'ready' : 'draft'} does not accept arguments`);
+    }
+    const isAuthor = commenterId === context.payload.issue?.user?.login;
+    if (!isAuthor && !(await checkCollaborator(octokit, context, commenterId))) {
+        throw new Error(`${commenterId} is not authorized to change the draft state of this pull request. Must be the author or a collaborator`);
+    }
+    try {
+        const pull = await octokit.pulls.get({
+            ...context.repo,
+            pull_number: issueNumber,
+        });
+        const nodeId = pull.data.node_id;
+        const isDraft = pull.data.draft === true;
+        if (ready && !isDraft) {
+            return;
+        }
+        if (!ready && isDraft) {
+            return;
+        }
+        await octokit.graphql(ready ? readyForReviewMutation : convertToDraftMutation, {
+            id: nodeId,
+        });
+    }
+    catch (e) {
+        throw new Error(`could not ${ready ? 'mark pull request ready for review' : 'convert pull request to draft'}: ${e}`);
+    }
+}
+/** /draft converts a pull request to draft. */
+async function draft(context = platform_platform().context()) {
+    await setDraftState(context, false);
+}
+/** /ready marks a draft pull request ready for review. */
+async function ready(context = platform_platform().context()) {
+    await setDraftState(context, true);
+}
+
 ;// CONCATENATED MODULE: ./lib/issueComment/labelSync.js
 
 
@@ -47942,6 +48013,7 @@ async function removeSelfReviewReq(octokit, context, pullNum, user) {
 
 
 
+
 // hand-written commands; looked up lazily so the module bindings stay spy-able
 const handlers = {
     '/assign': context => assign_assign(context),
@@ -47954,6 +48026,8 @@ const handlers = {
     '/hold': context => hold(context),
     '/lgtm': context => lgtm(context),
     '/close': context => close_close(context),
+    '/draft': context => draft(context),
+    '/ready': context => ready(context),
     '/lock': context => lock(context),
     '/reopen': context => reopen(context),
     '/milestone': context => milestone(context),
