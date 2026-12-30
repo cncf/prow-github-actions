@@ -47456,7 +47456,10 @@ async function setDraftState(context, ready) {
         throw new Error('github context payload missing comment user');
     }
     const command = ready ? '/ready' : '/draft';
-    if (getLineArgs(command, commentBody) !== '') {
+    if (hasCommand('/draft', commentBody) && hasCommand('/ready', commentBody)) {
+        throw new Error('/draft and /ready cannot be used together');
+    }
+    if (getCommandArgs(command, commentBody).length > 0) {
         throw new Error(`/${ready ? 'ready' : 'draft'} does not accept arguments`);
     }
     const isAuthor = commenterId === context.payload.issue?.user?.login;

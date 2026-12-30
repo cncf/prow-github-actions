@@ -2,7 +2,7 @@ import type { Context } from '../utils/context'
 
 import { platform } from '../platform'
 import { checkCollaborator } from '../utils/auth'
-import { getLineArgs } from '../utils/command'
+import { getCommandArgs, hasCommand } from '../utils/command'
 import { newOctokitFromInputs } from '../utils/octokit'
 
 const convertToDraftMutation = `
@@ -38,7 +38,10 @@ async function setDraftState(context: Context, ready: boolean): Promise<void> {
   }
 
   const command = ready ? '/ready' : '/draft'
-  if (getLineArgs(command, commentBody) !== '') {
+  if (hasCommand('/draft', commentBody) && hasCommand('/ready', commentBody)) {
+    throw new Error('/draft and /ready cannot be used together')
+  }
+  if (getCommandArgs(command, commentBody).length > 0) {
     throw new Error(`/${ready ? 'ready' : 'draft'} does not accept arguments`)
   }
 

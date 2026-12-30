@@ -121,4 +121,20 @@ describe('/draft and /ready', () => {
     await handleIssueComment(new utils.MockContext(payload))
     expect(setFailed).toHaveBeenCalledWith(expect.stringContaining('/ready does not accept arguments'))
   })
+
+  it('rejects arguments on an earlier matching line', async () => {
+    const payload = pullComment('/draft unexpected\n/draft')
+    const setFailed = vi.spyOn(core, 'setFailed').mockImplementation(() => {})
+
+    await handleIssueComment(new utils.MockContext(payload))
+    expect(setFailed).toHaveBeenCalledWith(expect.stringContaining('/draft does not accept arguments'))
+  })
+
+  it('rejects draft and ready together without changing state', async () => {
+    const payload = pullComment('/draft\n/ready')
+    const setFailed = vi.spyOn(core, 'setFailed').mockImplementation(() => {})
+
+    await handleIssueComment(new utils.MockContext(payload))
+    expect(setFailed).toHaveBeenCalledWith(expect.stringContaining('/draft and /ready cannot be used together'))
+  })
 })

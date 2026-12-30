@@ -85,6 +85,7 @@ Failure behaviour differs per command:
 - `/close`, `/reopen`, `/retitle` and a self `/assign` fail the run with `<user> is not authorized to ...`.
 - `/lock`, `/remove` and `/milestone` fail the run.
 - `/draft` and `/ready` fail the run unless the commenter is the pull request author or a collaborator.
+- `/draft` and `/ready` cannot be used together in the same comment.
 - `/lgtm`, `/approve`, `/retest`, `/test` and `/ok-to-test` reply with a comment and fail the run.
   On a repository without OWNERS files the message is `<user> is not a org member or collaborator`,
   or `<user> is not a org member, collaborator or listed in authorization.users` under
